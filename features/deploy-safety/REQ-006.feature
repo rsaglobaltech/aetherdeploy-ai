@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Todos los canales pasan por los mismos controles
 
   @REQ-006

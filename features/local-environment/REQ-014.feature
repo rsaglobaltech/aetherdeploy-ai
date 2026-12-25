@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Local arranca desde cualquier carpeta
 
   @REQ-014

@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Local usa AWS Emulator
 
   @REQ-012

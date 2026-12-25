@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Las plantillas AWS se aplican en el emulador
 
   @REQ-016

@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: El emulador no envía telemetría
 
   @REQ-017

@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Los proyectos locales no se mezclan
 
   @REQ-015

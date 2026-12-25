@@ -132,7 +132,7 @@ El proyecto SHALL comprobar en cada pull request que las cinco plantillas de AWS
 - THEN la comprobación falla y nombra la plantilla y la versión de AWS Emulator
 - AND el pull request queda bloqueado
 
-<!-- specgate:trace kind=non-functional actor=developer uc='UC-010 Comprobar las plantillas' feature=features/local-environment/REQ-016.feature -->
+<!-- specgate:trace status=Implemented feature=features/local-environment/REQ-016.feature uc='UC-010 Comprobar las plantillas' actor=developer kind=non-functional -->
 
 ### Requirement: REQ-017 — El emulador no envía telemetría
 

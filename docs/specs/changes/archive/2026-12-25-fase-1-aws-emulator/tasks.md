@@ -17,4 +17,4 @@
 - [x] 2.5 REQ-015 — separar proyectos y destruir solo uno
 - [x] 2.6 REQ-006 — controles también en feature
 - [x] 2.7 REQ-007 — escáner obligatorio también en feature
-- [ ] 2.8 REQ-016 — cinco plantillas aplicadas en cada pull request
+- [x] 2.8 REQ-016 — cinco plantillas aplicadas en cada pull request

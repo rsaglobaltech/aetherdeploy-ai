@@ -110,7 +110,7 @@ El sistema SHALL enviar al modelo de IA los nombres de las variables de los fich
 
 ### Requirement: REQ-006 — Todos los canales pasan por los mismos controles
 
-El sistema SHALL ejecutar secretos, políticas, coste, cuotas e imagen, en ese orden, antes de aplicar cambios en hotfix y prod, tanto desde la conversación como desde la CLI y el SDK, y SHALL exigir una aprobación explícita de la propuesta.
+El sistema SHALL ejecutar secretos, políticas, coste, cuotas e imagen, en ese orden, antes de aplicar cambios en feature, hotfix y prod, tanto desde la conversación como desde la CLI y el SDK, y SHALL exigir una aprobación explícita de la propuesta.
 
 #### Scenario: Despliegue desde la conversación
 
@@ -130,6 +130,12 @@ El sistema SHALL ejecutar secretos, políticas, coste, cuotas e imagen, en ese o
 - WHEN la persona pide desplegar hotfix
 - THEN el sistema pide las credenciales antes de generar cambios
 
+#### Scenario: Feature es un entorno real
+
+- GIVEN una propuesta aprobada para feature
+- WHEN la persona escribe /deploy
+- THEN los controles se ejecutan antes de terraform apply
+
 #### Scenario: SDK sin aprobación
 
 - GIVEN una llamada al SDK para desplegar prod sin función de aprobación
@@ -140,7 +146,7 @@ El sistema SHALL ejecutar secretos, políticas, coste, cuotas e imagen, en ese o
 
 ### Requirement: REQ-007 — Sin escáner no hay despliegue real
 
-El sistema SHALL bloquear un despliegue en hotfix o prod cuando ningún escáner de políticas se haya ejecutado correctamente, y SHALL decir qué escáner instalar. El hallazgo CKV_AWS_260 SHALL bloquear el despliegue en hotfix y prod.
+El sistema SHALL bloquear un despliegue en feature, hotfix o prod cuando ningún escáner de políticas se haya ejecutado correctamente, y SHALL decir qué escáner instalar. El hallazgo CKV_AWS_260 SHALL bloquear el despliegue en feature, hotfix y prod.
 
 #### Scenario: Ningún escáner instalado
 
@@ -148,6 +154,12 @@ El sistema SHALL bloquear un despliegue en hotfix o prod cuando ningún escáner
 - WHEN la persona pide desplegar en prod
 - THEN el despliegue se detiene antes de crear la imagen
 - AND el mensaje nombra Checkov
+
+#### Scenario: Feature sin escáner se detiene
+
+- GIVEN que ni Checkov ni tfsec están instalados
+- WHEN la persona pide desplegar en feature
+- THEN el despliegue se detiene antes de crear la imagen
 
 #### Scenario: El escáner falla
 

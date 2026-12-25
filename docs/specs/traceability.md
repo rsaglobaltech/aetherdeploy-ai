@@ -16,3 +16,9 @@ Map requirements to scenarios, domain model elements, implementation artifacts, 
 | REQ-009 | - | `features/deploy-safety/REQ-009.feature` | UC-007 Reanudar un despliegue | - | - | - | - | tests/safety/test_req_009_resume.py | Implemented |
 | REQ-010 | - | `features/deploy-safety/REQ-010.feature` | UC-008 Promover a producción | - | - | - | - | tests/safety/test_req_010_promotion.py | Implemented |
 | REQ-011 | - | `features/deploy-safety/REQ-011.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_011_unsupported.py, tests/unit/test_providers.py | Implemented |
+| REQ-012 | - | `features/local-environment/REQ-012.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_012_emulator.py | Implemented |
+| REQ-013 | - | `features/local-environment/REQ-013.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_013_never_aws.py | Implemented |
+| REQ-014 | - | `features/local-environment/REQ-014.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_014_any_folder.py | Implemented |
+| REQ-015 | - | `features/local-environment/REQ-015.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_015_projects_apart.py | Implemented |
+| REQ-016 | - | `features/local-environment/REQ-016.feature` | UC-010 Comprobar las plantillas | - | - | - | - | tests/emulator/test_req_016_templates.py | Implemented |
+| REQ-017 | - | `features/local-environment/REQ-017.feature` | UC-009 Desplegar en local | - | - | - | - | tests/local/test_req_017_telemetry.py | Implemented |

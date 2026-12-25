@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Local nunca llega a AWS
 
   @REQ-013

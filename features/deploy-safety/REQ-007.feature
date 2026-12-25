@@ -1,4 +1,3 @@
-@change:fase-1-aws-emulator
 Feature: Sin escáner no hay despliegue real
 
   @REQ-007
