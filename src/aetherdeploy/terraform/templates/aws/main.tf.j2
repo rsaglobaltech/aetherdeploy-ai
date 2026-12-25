@@ -26,29 +26,6 @@ terraform {
 }
 
 provider "aws" {
-{% if environment == "feature" %}
-  # Modo LocalStack — mismos recursos, endpoint local
-  region                      = var.aws_region
-  access_key                  = "test"
-  secret_key                  = "test"
-  skip_credentials_validation = true
-  skip_metadata_api_check     = true
-  skip_requesting_account_id  = true
-
-  endpoints {
-    s3             = "http://localhost:4566"
-    ecs            = "http://localhost:4566"
-    iam            = "http://localhost:4566"
-    cloudwatch     = "http://localhost:4566"
-    logs           = "http://localhost:4566"
-    secretsmanager = "http://localhost:4566"
-    rds            = "http://localhost:4566"
-    elasticache    = "http://localhost:4566"
-    ec2            = "http://localhost:4566"
-    elbv2          = "http://localhost:4566"
-  }
-{% else %}
-  # Modo producción — endpoints reales de AWS
   region = var.aws_region
 
   default_tags {
@@ -58,7 +35,6 @@ provider "aws" {
       ManagedBy   = "aetherdeploy"
     }
   }
-{% endif %}
 }
 
 # ==============================================================================
@@ -116,7 +92,7 @@ module "vpc" {
 
   # Prevent the module from managing default VPC resources.
   # aws_default_network_acl management causes "InvalidNetworkAclID.NotFound"
-  # errors in both LocalStack and production when the default NACL already has
+  # errors when the default NACL already has
   # rules attached by a previous apply.
   manage_default_network_acl    = false
   manage_default_route_table    = false
@@ -413,7 +389,7 @@ resource "aws_rds_cluster" "main" {
   cluster_identifier  = "${var.project_name}-${var.environment}"
   engine              = "aurora-postgresql"
   engine_mode         = "provisioned"
-  engine_version      = "15.4"
+  engine_version      = "15"
   database_name       = replace(var.project_name, "-", "_")
   master_username     = "admin"
   master_password     = random_password.db.result

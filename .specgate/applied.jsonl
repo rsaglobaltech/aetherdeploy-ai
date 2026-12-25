@@ -8,3 +8,10 @@
 {"req":"REQ-009","capability":"deploy-safety","at":"2026-12-25T07:56:13.066Z"}
 {"req":"REQ-010","capability":"deploy-safety","at":"2026-12-25T07:56:13.130Z"}
 {"req":"REQ-011","capability":"deploy-safety","at":"2026-12-25T07:56:13.218Z"}
+{"req":"REQ-006","capability":"deploy-safety","at":"2026-12-25T08:49:27.096Z"}
+{"req":"REQ-007","capability":"deploy-safety","at":"2026-12-25T08:50:03.142Z"}
+{"req":"REQ-012","capability":"local-environment","at":"2026-12-25T08:50:27.649Z"}
+{"req":"REQ-013","capability":"local-environment","at":"2026-12-25T08:50:49.590Z"}
+{"req":"REQ-014","capability":"local-environment","at":"2026-12-25T08:51:11.212Z"}
+{"req":"REQ-015","capability":"local-environment","at":"2026-12-25T08:51:32.532Z"}
+{"req":"REQ-017","capability":"local-environment","at":"2026-12-25T08:51:57.628Z"}

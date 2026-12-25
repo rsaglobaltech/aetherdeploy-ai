@@ -1,3 +1,4 @@
+@change:fase-1-aws-emulator
 Feature: Todos los canales pasan por los mismos controles
 
   @REQ-006
@@ -17,6 +18,12 @@ Feature: Todos los canales pasan por los mismos controles
     Given que no hay credenciales de AWS
     When la persona pide desplegar hotfix
     Then el sistema pide las credenciales antes de generar cambios
+
+  @REQ-006
+  Scenario: Feature es un entorno real
+    Given una propuesta aprobada para feature
+    When la persona escribe /deploy
+    Then los controles se ejecutan antes de terraform apply
 
   @REQ-006
   Scenario: SDK sin aprobación

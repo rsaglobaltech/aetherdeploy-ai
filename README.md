@@ -44,9 +44,9 @@ AetherDeploy runs a graph of specialised nodes that take your project from sourc
        │
   ⑤ Generation         ── writes Terraform + Docker Compose files
        │
-  ⑥ Execution          ── runs terraform init / plan / apply (or docker compose up)
+  ⑥ Execution          ── runs terraform init / plan / apply (in AWS Emulator for local)
        │
-  ⑦ ◉ Promote?         ── optionally promote from LocalStack → real cloud
+  ⑦ ◉ Promote?         ── optionally promote from feature → prod
        │
   ⑧ Done               ── live endpoints returned to you
 ```
@@ -61,7 +61,7 @@ Two **Human-in-the-Loop** checkpoints (`◉`) ensure you always approve before i
 |---|---|
 | **Natural language** | English or Spanish — slash commands optional |
 | **Cloud** | AWS. GCP and Azure are rejected until their templates work |
-| **Four environments** | `local` (Docker Compose) · `feature` (LocalStack) · `hotfix` and `prod` (real cloud) |
+| **Four environments** | `local` (Docker + AWS Emulator) · `feature`, `hotfix` and `prod` (real cloud) |
 | **AI cost optimization** | LLM replaces each service with the cheapest valid alternative from a curated catalog |
 | **Stack auto-detection** | Python · Node.js · Go · Java · Dockerfile |
 | **IaC generation** | Terraform templates per cloud tier (nano → enterprise) |
@@ -173,19 +173,32 @@ All commands also work as natural language — the agent understands both.
 
 | Environment | What happens |
 |-------------|--------------|
-| `local` | Docker Compose spun up on your machine |
-| `feature` | App + LocalStack in Docker; Terraform applied against `localhost:4566` |
+| `local` | App in Docker; its Terraform is applied in AWS Emulator. No AWS account, no cost |
+| `feature` | Real cloud infrastructure provisioned with Terraform |
 | `hotfix` | Real cloud infrastructure provisioned with Terraform |
 | `prod` | Real cloud infrastructure provisioned with Terraform |
 
 There is no default environment: AetherDeploy asks when you do not name one.
 
+### Local
+
+Needs Docker and Terraform. [AWS Emulator](https://docs.aws.amazon.com/emulator/latest/userguide/what-is-service.html)
+is Amazon's local emulator; Amazon publishes no image, so the first deployment builds one with the steps of its guide.
+
+- Nothing reaches AWS: your credentials and AWS settings are not passed to Terraform or to the app.
+- Each project has its own emulator (up to 2 GiB of memory). What it holds is lost when it stops, so every deployment
+  starts from an empty one.
+- It does not check permissions as AWS does: a local deployment that works says nothing about security.
+- Its telemetry is off. `AETHER_EMULATOR_TELEMETRY=on` turns it on.
+- To update it: `docker image rm aetherdeploy-aws-emulator && docker builder prune`, then deploy again.
+- A local environment started by an earlier version is not removed by `destroy`: use `docker compose -p aetherdeploy down`.
+
 ### Before a real deployment
 
-`hotfix` and `prod` need, in this order: your approval, AWS credentials, secrets, policy, cost, quotas and image checks.
+`feature`, `hotfix` and `prod` need, in this order: your approval, AWS credentials, secrets, policy, cost, quotas and image checks.
 [Checkov](https://www.checkov.io) must be installed (`pip install checkov`); without a scanner the deployment stops.
 Rule `CKV_AWS_260` (port 80 open to the internet) always blocks, so the templates with a server cannot be deployed
-to `hotfix` or `prod` until they support HTTPS.
+to `feature`, `hotfix` or `prod` until they support HTTPS.
 
 ### Destroy
 
@@ -198,8 +211,8 @@ aetherdeploy destroy --env hotfix   # asks you to type: hotfix
 After a successful `feature` deployment you are asked:
 
 ```
-✓ Your app is running in the feature environment (LocalStack).
-  Endpoints: http://localhost:8080, http://localhost
+✓ Your app is running in the feature environment.
+  Endpoints: https://d1abc4def.cloudfront.net
 
 Promote to real production? [y/N]
 ```

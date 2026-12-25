@@ -22,28 +22,8 @@ terraform {
 }
 
 provider "aws" {
-{% if environment == "feature" %}
-  region                      = var.aws_region
-  access_key                  = "test"
-  secret_key                  = "test"
-  skip_credentials_validation = true
-  skip_metadata_api_check     = true
-  skip_requesting_account_id  = true
-  endpoints {
-    ecr            = "http://localhost:4566"
-    ecs            = "http://localhost:4566"
-    iam            = "http://localhost:4566"
-    sts            = "http://localhost:4566"
-    ec2            = "http://localhost:4566"
-    elbv2          = "http://localhost:4566"
-    logs           = "http://localhost:4566"
-    rds            = "http://localhost:4566"
-    secretsmanager = "http://localhost:4566"
-  }
-{% else %}
   region = var.aws_region
   default_tags { tags = { Project = var.project_name, Environment = var.environment } }
-{% endif %}
 }
 
 variable "aws_region"      { default = "{{ proposal.region }}" }
@@ -208,7 +188,7 @@ resource "aws_rds_cluster" "main" {
   cluster_identifier     = "${var.project_name}-${var.environment}"
   engine                 = "aurora-postgresql"
   engine_mode            = "provisioned"
-  engine_version         = "15.4"
+  engine_version         = "15"
   database_name          = replace(var.project_name, "-", "_")
   master_username        = "app"
   master_password        = random_password.db.result

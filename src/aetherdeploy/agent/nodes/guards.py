@@ -90,7 +90,7 @@ def _unchecked(result: dict | None) -> str | None:
     """Says why a policy result does not prove the environment was checked."""
     if not result or result.get("skipped"):
         if os.environ.get("AETHER_POLICY_DISABLED") == "1":
-            return "AETHER_POLICY_DISABLED is not accepted in hotfix or prod; Checkov must run."
+            return "AETHER_POLICY_DISABLED is not accepted in feature, hotfix or prod; Checkov must run."
         return "No scanner checked the infrastructure. Install Checkov: pip install checkov."
     failures = list(result.get("failures", []))
     failures += [f"{tool}: {why}" for tool, why in result["tools_skipped"].items() if why != _NOT_INSTALLED]
@@ -100,5 +100,5 @@ def _unchecked(result: dict | None) -> str | None:
         return "No scanner is installed. Install Checkov: pip install checkov."
     found = sorted({f["rule_id"] for f in result["findings"]} & _ALWAYS_BLOCKING_RULES)
     if found:
-        return f"{', '.join(found)} cannot be allowed in hotfix or prod."
+        return f"{', '.join(found)} cannot be allowed in feature, hotfix or prod."
     return None

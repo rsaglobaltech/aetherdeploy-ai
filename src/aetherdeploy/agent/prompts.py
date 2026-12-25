@@ -95,7 +95,7 @@ Goal:
 
 Environment rules:
 - local: Docker/Docker Compose, no real cloud.
-- feature: ephemeral environment to validate changes; for AWS, Terraform points to LocalStack.
+- feature: real cloud environment to validate a change before production.
 - prod: real cloud infrastructure with real credentials and remote backend if applicable.
 
 Criteria:

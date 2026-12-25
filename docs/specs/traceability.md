@@ -10,7 +10,7 @@ Map requirements to scenarios, domain model elements, implementation artifacts, 
 | REQ-003 | - | `features/deploy-safety/REQ-003.feature` | UC-003 Pedir una acción en lenguaje natural | - | - | - | - | tests/safety/test_req_003_unclear_phrases.py | Implemented |
 | REQ-004 | - | `features/deploy-safety/REQ-004.feature` | UC-004 Elegir el entorno | - | - | - | - | tests/safety/test_req_004_environment.py | Implemented |
 | REQ-005 | - | `features/deploy-safety/REQ-005.feature` | UC-005 Analizar un proyecto | - | - | - | - | tests/safety/test_req_005_llm_secrets.py | Implemented |
-| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_006_same_controls.py | Implemented |
+| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_006_same_controls.py, tests/unit/test_preflight.py, tests/unit/test_secrets.py | Implemented |
 | REQ-007 | - | `features/deploy-safety/REQ-007.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_007_policy.py | Implemented |
 | REQ-008 | - | `features/deploy-safety/REQ-008.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_008_cli.py | Implemented |
 | REQ-009 | - | `features/deploy-safety/REQ-009.feature` | UC-007 Reanudar un despliegue | - | - | - | - | tests/safety/test_req_009_resume.py | Implemented |

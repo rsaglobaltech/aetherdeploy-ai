@@ -22,7 +22,7 @@ from ..context import _emitter_var
 from ..state import AetherState
 
 
-SKIP_ENVS: frozenset[str] = frozenset({"local", "feature"})
+SKIP_ENVS: frozenset[str] = frozenset({"local"})
 
 
 def _is_disabled() -> bool:

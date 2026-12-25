@@ -33,11 +33,17 @@ class DockerRunner:
     def __init__(self) -> None:
         self._cmd = self._detect_compose_cmd()
 
-    def up(self, compose_file: Path, detach: bool = True) -> DockerResult:
-        args = ["up", "--build", "--force-recreate"]
-        if detach:
-            args.append("-d")
-        return self._run(args, compose_file)
+    def up(self, compose_file: Path, services: tuple[str, ...] = ()) -> DockerResult:
+        """Construye y arranca los servicios indicados, o todos."""
+        return self._run(["up", "--build", "-d", *services], compose_file)
+
+    def publishes(self, compose_file: Path, service: str, port: int) -> bool:
+        """True si el servicio ya publica ese puerto en esta máquina."""
+        return self._run(["port", service, str(port)], compose_file).ok
+
+    def has_exited(self, compose_file: Path, service: str) -> bool:
+        result = self._run(["ps", "--all", "--status", "exited", "--quiet", service], compose_file)
+        return result.ok and bool(result.stdout.strip())
 
     def down(self, compose_file: Path, volumes: bool = False) -> DockerResult:
         args = ["down"]

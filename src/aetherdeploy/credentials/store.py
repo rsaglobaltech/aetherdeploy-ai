@@ -32,7 +32,6 @@ ALLOWED_CREDENTIAL_KEYS: frozenset[str] = frozenset(
         "AZURE_CLIENT_ID",
         "AZURE_CLIENT_SECRET",
         "AZURE_TENANT_ID",
-        "LOCALSTACK_AUTH_TOKEN",
         "ANTHROPIC_API_KEY",
         "AETHER_LLM_API_KEY",
     }

@@ -3,7 +3,7 @@
 Two backends are supported in v1:
 
 * :func:`run_migration_docker` — runs the migration tool in a local docker
-  container against a reachable database URL (LocalStack / docker-compose).
+  container against a reachable database URL (for example docker-compose).
 * :func:`run_migration_ecs` — schedules a one-off Fargate task with overridden
   command and env on the same cluster as the app, then waits for completion.
 

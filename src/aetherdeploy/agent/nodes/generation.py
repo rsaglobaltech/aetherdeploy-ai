@@ -35,15 +35,12 @@ async def generation_node(state: AetherState) -> dict:
     use_remote_backend = get_config().state_backend == "remote"
 
     for env in envs:
-        if env == "local":
-            continue  # local environment is handled by Docker
-
         provider = get_provider(proposal.provider)
-        # Feature env always uses local state (LocalStack is ephemeral). For
-        # other envs the user can opt out of the remote backend explicitly via
+        # Local keeps its state here: AWS Emulator forgets everything when it
+        # stops. Other envs can opt out of the remote backend explicitly via
         # AETHER_STATE_BACKEND=local.
         backend = None
-        if env != "feature" and use_remote_backend:
+        if env != "local" and use_remote_backend:
             backend = provider.get_terraform_backend_config(env, project_name)
 
         configs = _generator.generate(proposal, project_name, environment=env, backend_config=backend)
@@ -95,7 +92,7 @@ async def generation_node(state: AetherState) -> dict:
                 "role": "assistant",
                 "content": (
                     f"Terraform files {action}: "
-                    f"{', '.join(configs.keys())} for {', '.join(e for e in envs if e != 'local')}"
+                    f"{', '.join(configs.keys())} for {', '.join(envs)}"
                 ),
             },
         ],

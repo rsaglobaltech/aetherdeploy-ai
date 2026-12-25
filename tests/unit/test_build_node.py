@@ -54,12 +54,12 @@ def test_compute_image_tag_falls_back_when_no_git(tmp_path: Path):
     assert tag.startswith("build-") or tag.isalnum()
 
 
-def test_envs_needing_image_filters_local_and_feature():
+def test_envs_needing_image_filters_local():
     state = {
         "requested_action": "deploy",
         "target_environments": ["local", "feature", "prod"],
     }
-    assert build_module._envs_needing_image(state) == ["prod"]
+    assert build_module._envs_needing_image(state) == ["feature", "prod"]
 
 
 def test_envs_needing_image_skips_non_deploy_actions():

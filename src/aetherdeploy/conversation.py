@@ -213,8 +213,8 @@ class Conversation:
             self.request = request
             self.say(
                 "Which environment?\n"
-                "  **local** — Docker on this machine\n"
-                "  **feature** — ephemeral, runs against LocalStack\n"
+                "  **local** — Docker and AWS Emulator on this machine\n"
+                "  **feature** — real cloud infrastructure\n"
                 "  **hotfix** — real cloud infrastructure\n"
                 "  **prod** — real cloud infrastructure\n"
                 "Type cancel to stop."
@@ -496,7 +496,7 @@ class Conversation:
         if "promotion" in waiting:
             self.emit({
                 "type": "waiting_promotion",
-                "message": "Your app is running in the feature environment (LocalStack). Promote to real production?",
+                "message": "Your app is running in the feature environment. Promote to production?",
                 "endpoints": result.endpoints if result else [],
             })
             return
@@ -515,6 +515,7 @@ class Conversation:
                 "type": "deployment_complete",
                 "action": state.get("requested_action") or "deploy",
                 "endpoints": result.endpoints or [],
+                "emulated": [r for env in (result.environments or {}).values() for r in env.get("emulated", [])],
                 "environments": list((result.environments or {}).keys()),
                 "provider": state.get("preferred_provider") or "aws",
             })

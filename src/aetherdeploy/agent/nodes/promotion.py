@@ -1,10 +1,10 @@
-"""Production promotion node — second HIL after a feature/LocalStack deployment.
+"""Production promotion node — second HIL after a feature deployment.
 
 The graph interrupts *before* this node (interrupt_before=["promotion"]) so
 that the caller (CLI or SDK) can ask the user:
 
-    "Your app works in the feature environment (LocalStack).
-     Promote to real production? (y/n)"
+    "Your app works in the feature environment.
+     Promote to production? (y/n)"
 
 If the user approves → current_step = "promote_approved" → the graph routes
 back to the credentials check and generation for prod, so production gets its
@@ -49,7 +49,7 @@ async def promotion_node(state: AetherState) -> dict:
             {
                 "role": "assistant",
                 "content": (
-                    "Promotion canceled. The feature environment (LocalStack) remains active. "
+                    "Promotion canceled. The feature environment remains active. "
                     "Run 'aetherdeploy promote' when you are ready to move to production."
                 ),
             },

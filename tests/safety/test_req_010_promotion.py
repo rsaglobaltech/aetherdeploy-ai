@@ -17,7 +17,7 @@ def controls_ran_before_apply(order: list[str]) -> bool:
         "secrets", "policy:prod", "cost", "preflight", "build"]
 
 
-def test_scn_010a_approved_promotion(talk, controls, aws_credentials, feature_deploys, project):
+def test_scn_010a_approved_promotion(talk, controls, aws_credentials, project):
     """REQ-010 SCN-010a"""
     events = talk("deploy to feature", YES, {"type": "promote", "value": True})
     assert of_type(events, "waiting_promotion")
@@ -25,14 +25,14 @@ def test_scn_010a_approved_promotion(talk, controls, aws_credentials, feature_de
     assert controls_ran_before_apply(controls)
 
 
-def test_scn_010a_cli(controls, aws_credentials, feature_deploys, project):
+def test_scn_010a_cli(controls, aws_credentials, project):
     """REQ-010 SCN-010a"""
     result = CliRunner().invoke(app, ["deploy", "x", "-p", str(project), "--env", "feature"], input="y\ny\n")
     assert result.exit_code == 0, result.output
     assert controls_ran_before_apply(controls)
 
 
-def test_scn_010b_rejected_promotion(talk, controls, aws_credentials, feature_deploys, project):
+def test_scn_010b_rejected_promotion(talk, controls, aws_credentials, project):
     """REQ-010 SCN-010b"""
     talk("deploy to feature", YES, {"type": "promote", "value": False})
     assert generated(project) == ["feature"]

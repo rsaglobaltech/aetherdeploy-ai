@@ -1,3 +1,4 @@
+@change:fase-1-aws-emulator
 Feature: Sin escáner no hay despliegue real
 
   @REQ-007
@@ -6,6 +7,12 @@ Feature: Sin escáner no hay despliegue real
     When la persona pide desplegar en prod
     Then el despliegue se detiene antes de crear la imagen
     And el mensaje nombra Checkov
+
+  @REQ-007
+  Scenario: Feature sin escáner se detiene
+    Given que ni Checkov ni tfsec están instalados
+    When la persona pide desplegar en feature
+    Then el despliegue se detiene antes de crear la imagen
 
   @REQ-007
   Scenario: El escáner falla
