@@ -459,7 +459,7 @@ async def _start_locally(compose_file: Path, tf_dir: Path, emulator, region: str
         raise _LocalDeployError(_extract_tf_error(applied.stderr or applied.stdout))
 
     say("docker_up", 90, "Building and starting the application...")
-    app = await asyncio.to_thread(_docker.up, compose_file)
+    app = await asyncio.to_thread(_docker.up, compose_file, ("app",))
     if not app.ok:
         raise _LocalDeployError(f"The application could not start: {app.stderr[-2000:]}")
     return terraform.resources(tf_dir)

@@ -23,7 +23,7 @@ def test_scn_015a_two_projects_with_the_same_folder_name(machine, tmp_path):
     """REQ-015 SCN-015a"""
     a, b = two(tmp_path)
     assert run_local(a)["deployment_result"].success
-    machine.busy |= {3000, 9297}
+    machine.busy |= {3000, for_project(a, 3000).port}
     assert run_local(b, analysis=analysis(exposed_ports=[3001]))["deployment_result"].success
     one, other = compose(a), compose(b)
     assert one["name"] != other["name"]

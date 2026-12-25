@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 
 from aetherdeploy.cli_credentials import check_credentials_for_envs, credential_fields_for
+from aetherdeploy.docker.runner import DockerResult, DockerRunner
 from aetherdeploy.models import ArchitectureProposal
 from aetherdeploy.output import renderer as renderer_mod
 from aetherdeploy.terraform.generator import TerraformGenerator
@@ -24,7 +25,16 @@ def test_scn_012a_infrastructure_then_app(machine, tmp_path):
     assert result["deployment_result"].success, result["errors"]
     assert result["deployment_result"].endpoints == ["http://localhost:3000"]
     steps = [s for s in machine.log if s != "down"]
-    assert steps == ["up emulator", "terraform init", "terraform apply", "up ", "probe"]
+    assert steps == ["up emulator", "terraform init", "terraform apply", "up app", "probe"]
+
+
+def test_scn_012a_starting_the_app_keeps_the_emulator(monkeypatch, tmp_path):
+    """REQ-012 SCN-012a: Compose 5.1 replaces a running container whose image is
+    built again, and the emulator would lose the infrastructure just created."""
+    docker, commands = DockerRunner(), []
+    monkeypatch.setattr(docker, "_run", lambda args, _file: commands.append(args) or DockerResult(0, "", ""))
+    docker.up(tmp_path / "docker-compose.yml", ("app",))
+    assert commands == [["build", "app"], ["up", "-d", "--no-recreate", "app"]]
 
 
 def test_scn_012a_no_credentials_asked(monkeypatch):
@@ -89,7 +99,7 @@ def test_scn_012d_infrastructure_fails(machine, tmp_path):
     result = run_local(make_project(tmp_path))
     assert not result["deployment_result"].success
     assert "Cannot find version 15.4" in outcome(result)["error"]
-    assert "up " not in machine.log
+    assert "up app" not in machine.log
     assert machine.log[-1] == "down"
 
 
