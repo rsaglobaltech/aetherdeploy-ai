@@ -71,6 +71,7 @@ async def policy_node(state: AetherState) -> dict:
     allowlist = _allowlist_from_env()
     aggregate: dict[str, dict] = {}
     blocking_envs: list[str] = []
+    blocking_rules: set[str] = set()
     new_messages: list[dict] = list(state.get("messages", []))
 
     emit({"type": "progress", "step": "policy_start", "percentage": 64})
@@ -99,6 +100,7 @@ async def policy_node(state: AetherState) -> dict:
         if result.blocked:
             emit({"type": "message", "role": "assistant", "content": _format_blockers(result)})
             blocking_envs.append(env)
+            blocking_rules.update(f.rule_id for f in result.blocked_by)
         new_messages.append({"role": "assistant", "content": f"[{env}] {result.summary()}"})
 
     if blocking_envs:
@@ -108,7 +110,7 @@ async def policy_node(state: AetherState) -> dict:
             "policy_results": aggregate,
             "errors": [
                 *state.get("errors", []),
-                f"Policy gate blocked: {', '.join(blocking_envs)}. Set AETHER_ALLOW_POLICY=<rule_id,...> "
+                f"Policy gate blocked: {', '.join(blocking_envs)} ({', '.join(sorted(blocking_rules))}). Set AETHER_ALLOW_POLICY=<rule_id,...> "
                 "to override specific rules (logged for audit).",
             ],
             "messages": new_messages,
@@ -128,6 +130,7 @@ def _result_to_dict(result: PolicyResult) -> dict:
         "summary": result.summary(),
         "tools_run": result.report.tools_run,
         "tools_skipped": result.report.tools_skipped,
+        "failures": result.report.raw_failures,
         "overrides_applied": result.overrides_applied,
         "findings": [f.to_dict() for f in result.report.findings],
         "blocked_by": [f.to_dict() for f in result.blocked_by],

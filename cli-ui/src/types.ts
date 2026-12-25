@@ -32,6 +32,7 @@ export type AgentEvent =
   | { type: "proposal"; data: ArchitectureProposal }
   | { type: "waiting_confirmation"; message: string }
   | { type: "waiting_promotion"; message: string; endpoints: string[] }
+  | { type: "waiting_destroy"; environment: string; message: string }
   | { type: "waiting_credentials"; provider: string; message: string; fields: string[] }
   | { type: "progress"; step: string; percentage: number }
   | { type: "error"; message: string; recoverable: boolean }

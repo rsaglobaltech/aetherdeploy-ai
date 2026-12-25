@@ -56,7 +56,7 @@ async def proposal_node(state: AetherState) -> dict:
     """
     emit = _emitter_var.get()
     provider_name = state.get("preferred_provider") or "aws"
-    envs = state.get("target_environments") or ["prod"]
+    envs = state.get("target_environments") or []
     analysis = state.get("project_analysis")
     topology = state.get("application_topology")
 
@@ -262,7 +262,7 @@ async def _enrich_with_llm(
             instruction=state.get("user_message", ""),
             provider=proposal.provider,
             region=proposal.region,
-            environments=state.get("target_environments") or ["prod"],
+            environments=state.get("target_environments") or [],
             proposed_services=proposed_services,
             service_catalog=catalog,
             project_hints=hints,
@@ -279,7 +279,7 @@ async def _enrich_with_llm(
             action=state.get("requested_action") or "deploy",
             provider=proposal.provider,
             region=proposal.region,
-            environments=state.get("target_environments") or ["prod"],
+            environments=state.get("target_environments") or [],
             services=services_str,
             language=analysis.primary_language if analysis else "unknown",
             frameworks=analysis.frameworks if analysis else [],

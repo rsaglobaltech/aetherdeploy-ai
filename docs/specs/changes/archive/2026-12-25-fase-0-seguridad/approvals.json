@@ -1,0 +1,52 @@
+[
+  {
+    "layer": "discover",
+    "by": {
+      "name": "Full Stack Engineer | Oracle Certified Java Programmer",
+      "email": "alejandrosalas0891@gmail.com"
+    },
+    "role": "product",
+    "hash": "sha256:e99d1918aed4cc39cb346091fec53c219a3ae6141b7a71c1265f7f0a71f4ae11",
+    "at": "2026-12-25"
+  },
+  {
+    "layer": "design",
+    "by": {
+      "name": "Full Stack Engineer | Oracle Certified Java Programmer",
+      "email": "alejandrosalas0891@gmail.com"
+    },
+    "role": "architect",
+    "hash": "sha256:0826b42d6373c609123f014266bdde7346f3e1b74e0904c2c83dc04db5ca0a3d",
+    "at": "2026-12-25"
+  },
+  {
+    "layer": "tasks",
+    "by": {
+      "name": "Full Stack Engineer | Oracle Certified Java Programmer",
+      "email": "alejandrosalas0891@gmail.com"
+    },
+    "role": "developer",
+    "hash": "sha256:8529bc211d8b02015c5469399e050ffbfbf88f393a29bd57a0515d6f5b980f28",
+    "at": "2026-12-25"
+  },
+  {
+    "layer": "requirements",
+    "seals": {
+      "REQ-002": "sha256:4bbb5f2cd9cd4fa7fef5c48feefcf92aeb6c5616a0aad8e6016ea045c3759aba",
+      "REQ-003": "sha256:d4ba4831f1947d2cee086a258291a62338c151d39c9ff59b13e64ef934b7d8d3",
+      "REQ-004": "sha256:422ddcd4f63e056ffddc72be3cc57680eb69d8cd7f33d3f498425403792b7ab9",
+      "REQ-005": "sha256:ed3d4ad229daff4328dea50627f13cea805ac038a70bb20e465abe75212f4332",
+      "REQ-006": "sha256:810877c60408b7e18a6e60a4bb9280ed89f46d88e420d3e8ae46fb385ba1a7d9",
+      "REQ-007": "sha256:cb267c76cdb0f9f0eacb1898f1e67088029c94261dd7ed8a495aa46822d3c2c5",
+      "REQ-008": "sha256:2cf74a4701838d3f442fe9c5eb6de899f3f94057db7deb9cc6eaef2f46550d35",
+      "REQ-009": "sha256:a729a15e1f60c7dee4f0d5cc7a1dd3a96c15ac0558c988ead80e989583539f43",
+      "REQ-010": "sha256:773beee6958542fcae7e5f74335cfa7a32a6259d64f2d67c1e1c672219be0626",
+      "REQ-011": "sha256:329c00779d089b91028cfeb4093d2f9582dbddef791a2c59689c6b9f4e7b8a24"
+    },
+    "by": {
+      "name": "Full Stack Engineer | Oracle Certified Java Programmer",
+      "email": "alejandrosalas0891@gmail.com"
+    },
+    "at": "2026-12-25"
+  }
+]

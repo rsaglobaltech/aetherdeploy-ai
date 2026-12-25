@@ -212,6 +212,10 @@ export function useAgent({ projectPath, envs, dryRun }: UseAgentOptions = {}): A
         setPromotionEndpoints(event.endpoints)
         addMessage({ role: "agent", content: event.message })
         break
+      case "waiting_destroy":
+        // The typed name travels as a normal message; the backend compares it.
+        addMessage({ role: "agent", content: event.message })
+        break
       case "waiting_credentials":
         setWaitingCredentials(true)
         setCredentialFields(event.fields)

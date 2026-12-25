@@ -10,6 +10,7 @@ import asyncio
 import os
 from pathlib import Path
 
+from .environments import REAL_ENVIRONMENTS
 from .agent.nodes.execution import check_feature_credentials, check_prod_credentials
 
 # Keys accepted from external sources (frontend, env). Anything else is dropped.
@@ -124,7 +125,7 @@ async def validate_required_credentials(
             ok, msg = await validate_provider_credentials("localstack")
             if not ok:
                 return ok, msg
-        elif env in ("prod", "staging"):
+        elif env in REAL_ENVIRONMENTS:
             ok, msg = await validate_provider_credentials(provider)
             if not ok:
                 return ok, msg
@@ -144,7 +145,7 @@ def check_credentials_for_envs(
             missing = check_feature_credentials()
             if missing:
                 return missing
-        elif env in ("prod", "staging"):
+        elif env in REAL_ENVIRONMENTS:
             missing = check_prod_credentials(provider)
             if missing:
                 return missing
@@ -156,7 +157,7 @@ def credential_fields_for(envs: list[str], provider: str) -> dict:
     for env in envs:
         if env == "feature":
             return {"provider": "localstack", "fields": ["LOCALSTACK_AUTH_TOKEN"]}
-        if env in ("prod", "staging"):
+        if env in REAL_ENVIRONMENTS:
             fields = {
                 "aws": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
                 "gcp": ["GOOGLE_APPLICATION_CREDENTIALS"],

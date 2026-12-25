@@ -165,7 +165,7 @@ def cost_optimize_user_prompt(
     frameworks:
         Detected frameworks.
     """
-    env_text = ", ".join(environments) if environments else "prod"
+    env_text = ", ".join(environments) if environments else "not chosen yet"
     framework_text = ", ".join(frameworks) if frameworks else "none detected"
     hints_text = ", ".join(project_hints) if project_hints else "none"
     profile_text = profile or "unknown"
@@ -210,7 +210,7 @@ def architecture_review_user_prompt(
     Used as fallback when the cost-optimization path is not active.
     """
     framework_text = ", ".join(frameworks) if frameworks else "none detected"
-    env_text = ", ".join(environments) if environments else "prod"
+    env_text = ", ".join(environments) if environments else "not chosen yet"
 
     topology_lines = ""
     if profile is not None:

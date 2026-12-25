@@ -1,0 +1,18 @@
+<!-- specgate:derived — generated from spec.md, features/ and tests. Do not edit by hand: run `specgate matrix`. -->
+# Traceability Matrix — aetherdeploy
+
+Map requirements to scenarios, domain model elements, implementation artifacts, and tests.
+
+| Requirement | Scenario ID | Feature file | Use Case | Command/Query | Aggregate | Event | Technical artifact | Test artifact | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| REQ-001 | SCN-001 | `features/adoption/baseline.feature` | UC-001 Preserve existing behaviour | - | - | - | - | TBD | Draft |
+| REQ-002 | - | `features/deploy-safety/REQ-002.feature` | UC-002 Destruir un entorno | - | - | - | `src/aetherdeploy/agent/state.py` | tests/safety/test_req_002_destroy.py | Implemented |
+| REQ-003 | - | `features/deploy-safety/REQ-003.feature` | UC-003 Pedir una acción en lenguaje natural | - | - | - | - | tests/safety/test_req_003_unclear_phrases.py | Implemented |
+| REQ-004 | - | `features/deploy-safety/REQ-004.feature` | UC-004 Elegir el entorno | - | - | - | - | tests/safety/test_req_004_environment.py | Implemented |
+| REQ-005 | - | `features/deploy-safety/REQ-005.feature` | UC-005 Analizar un proyecto | - | - | - | - | tests/safety/test_req_005_llm_secrets.py | Implemented |
+| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_006_same_controls.py | Implemented |
+| REQ-007 | - | `features/deploy-safety/REQ-007.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_007_policy.py | Implemented |
+| REQ-008 | - | `features/deploy-safety/REQ-008.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_008_cli.py | Implemented |
+| REQ-009 | - | `features/deploy-safety/REQ-009.feature` | UC-007 Reanudar un despliegue | - | - | - | - | tests/safety/test_req_009_resume.py | Implemented |
+| REQ-010 | - | `features/deploy-safety/REQ-010.feature` | UC-008 Promover a producción | - | - | - | - | tests/safety/test_req_010_promotion.py | Implemented |
+| REQ-011 | - | `features/deploy-safety/REQ-011.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_011_unsupported.py, tests/unit/test_providers.py | Implemented |

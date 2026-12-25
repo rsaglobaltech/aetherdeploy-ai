@@ -1,0 +1,104 @@
+"""Checks every deployment passes, whatever channel asked for it.
+
+They live in the graph, not in the CLI, the conversation or the SDK, so no
+channel can reach Terraform without them.
+"""
+from __future__ import annotations
+
+import os
+
+from ...environments import (
+    REAL_ENVIRONMENTS,
+    InvalidTargetError,
+    validate_environments,
+    validate_provider,
+)
+from ..context import _emitter_var
+from ..state import AetherState
+from .execution import check_prod_credentials
+from .policy import policy_node
+
+# Findings no allow-list can accept in a real environment.
+_ALWAYS_BLOCKING_RULES: frozenset[str] = frozenset({"CKV_AWS_260"})
+_NOT_INSTALLED = "binary not found on PATH"
+
+
+def _action(state: AetherState) -> str:
+    return state.get("requested_action") or "deploy"
+
+
+def _real_environments(state: AetherState) -> list[str]:
+    return [env for env in state.get("target_environments") or [] if env in REAL_ENVIRONMENTS]
+
+
+def _stop(state: AetherState, step: str, error: str) -> dict:
+    return {
+        "current_step": step,
+        "errors": [*state.get("errors", []), error],
+        "messages": [*state.get("messages", []), {"role": "assistant", "content": error}],
+    }
+
+
+async def request_node(state: AetherState) -> dict:
+    """Rejects an unknown target before anything is analysed or generated."""
+    action = _action(state)
+    try:
+        if action != "analyze":
+            validate_provider(state.get("preferred_provider"))
+        if action not in ("analyze", "init") or state.get("target_environments"):
+            validate_environments(state.get("target_environments"))
+    except InvalidTargetError as exc:
+        return _stop(state, "request_rejected", str(exc))
+    return {"current_step": "request_accepted"}
+
+
+async def credentials_node(state: AetherState) -> dict:
+    """Stops a real deployment that has no cloud credentials, before generating."""
+    if _action(state) == "deploy" and not state.get("dry_run") and _real_environments(state):
+        missing = check_prod_credentials(state.get("preferred_provider") or "aws")
+        if missing:
+            return _stop(state, "credentials_error", missing["message"])
+    return {"current_step": "credentials_ready"}
+
+
+async def enforced_policy_node(state: AetherState) -> dict:
+    """Runs the policy gate and refuses a real deployment it did not really check."""
+    result = await policy_node(state)
+    if _action(state) != "deploy":
+        # A plan applies nothing: findings are shown and the plan goes on.
+        return {**result, "current_step": "policy_reported", "errors": state.get("errors", [])}
+    if state.get("dry_run"):
+        return result
+
+    problems = []
+    for env in _real_environments(state):
+        problem = _unchecked(result.get("policy_results", {}).get(env))
+        if problem:
+            problems.append(f"{env}: {problem}")
+    if not problems:
+        return result
+
+    # Built from the incoming errors: the gate's own hint suggests an
+    # allow-list, which does not help here.
+    error = f"Policy gate blocked the deployment. {' '.join(problems)}"
+    _emitter_var.get()({"type": "progress", "step": "policy_blocked", "percentage": 100})
+    messages = result.get("messages", state.get("messages", []))
+    return {**_stop({**state, "errors": state.get("errors", []), "messages": messages}, "policy_error", error), "policy_results": result.get("policy_results", {})}
+
+
+def _unchecked(result: dict | None) -> str | None:
+    """Says why a policy result does not prove the environment was checked."""
+    if not result or result.get("skipped"):
+        if os.environ.get("AETHER_POLICY_DISABLED") == "1":
+            return "AETHER_POLICY_DISABLED is not accepted in hotfix or prod; Checkov must run."
+        return "No scanner checked the infrastructure. Install Checkov: pip install checkov."
+    failures = list(result.get("failures", []))
+    failures += [f"{tool}: {why}" for tool, why in result["tools_skipped"].items() if why != _NOT_INSTALLED]
+    if failures:
+        return f"A scanner failed: {'; '.join(failures)}."
+    if not result["tools_run"]:
+        return "No scanner is installed. Install Checkov: pip install checkov."
+    found = sorted({f["rule_id"] for f in result["findings"]} & _ALWAYS_BLOCKING_RULES)
+    if found:
+        return f"{', '.join(found)} cannot be allowed in hotfix or prod."
+    return None

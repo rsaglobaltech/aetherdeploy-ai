@@ -7,7 +7,8 @@ that the caller (CLI or SDK) can ask the user:
      Promote to real production? (y/n)"
 
 If the user approves → current_step = "promote_approved" → the graph routes
-to execution_node for the prod environment.
+back to the credentials check and generation for prod, so production gets its
+own Terraform and every control of a direct deployment.
 
 If the user rejects → current_step = "promote_rejected" → the graph ends.
 """
@@ -34,7 +35,7 @@ async def promotion_node(state: AetherState) -> dict:
                     "role": "assistant",
                     "content": (
                         "Promotion to production approved. "
-                        "Starting deployment with Terraform against real AWS..."
+                        "Generating the prod infrastructure and running its controls..."
                     ),
                 },
             ],

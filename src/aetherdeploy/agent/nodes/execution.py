@@ -8,6 +8,7 @@ from pathlib import Path
 from ...agent.tools.shell import run_sync
 from ...docker.composer import DockerComposer
 from ...docker.runner import DockerRunner
+from ...environments import validate_environments
 from ...models import DeploymentResult
 from ...terraform.runner import TerraformRunner
 from ..context import _emitter_var  # noqa: F401 — re-exported for backward compat
@@ -107,7 +108,7 @@ def check_prod_credentials(provider: str) -> dict | None:
 async def execution_node(state: AetherState) -> dict:
     """Executes the requested action, routing by environment: local / feature / prod."""
     emit = _emitter_var.get()
-    envs = state.get("target_environments") or ["prod"]
+    envs = validate_environments(state.get("target_environments"))
     dry_run = state.get("dry_run", False)
     requested_action = state.get("requested_action") or "deploy"
     project_path = Path(state.get("project_path") or ".")
@@ -245,13 +246,20 @@ async def _plan_environments(project_path: Path, proposal, envs: list[str], stat
 
 
 async def _destroy_environments(project_path: Path, envs: list[str], state: AetherState) -> dict:
-    """Runs terraform destroy for each environment and stops Docker Compose for local."""
-    emit = _emitter_var.get()
+    """Destroys each environment whose exact name a person typed to confirm it.
+
+    This is the only way to destroy anything: the conversation, the CLI and the
+    SDK all call it. ``state["destroy_confirmations"]`` maps each environment to
+    the text typed for it; anything but the same name leaves it untouched.
+    """
+    confirmations = state.get("destroy_confirmations") or {}
     env_results: dict = {}
     errors: list[str] = []
 
-    for env in envs:
-        if env == "local":
+    for env in validate_environments(envs):
+        if confirmations.get(env) != env:
+            result = {"success": False, "error": "not confirmed; nothing was destroyed"}
+        elif env == "local":
             result = await _destroy_local(project_path)
         elif env == "feature":
             result = await _destroy_feature(project_path)
@@ -345,12 +353,7 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
     tf_dir = project_path / ".aetherdeploy" / "terraform" / env
 
     if not tf_dir.exists():
-        emit({
-            "type": "message",
-            "role": "assistant",
-            "content": f"No Terraform directory found at {tf_dir} — nothing to destroy for '{env}'.",
-        })
-        return {"success": True, "skipped": True}
+        return {"success": False, "error": f"No Terraform found at {tf_dir}; nothing was destroyed"}
 
     if not _terraform.is_available():
         return {"success": False, "error": "terraform CLI is not available"}
