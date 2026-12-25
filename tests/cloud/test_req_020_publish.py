@@ -170,7 +170,7 @@ def test_scn_020f_a_server_needs_a_dockerfile(talk, controls, aws_credentials, p
 def test_scn_020f_a_plan_needs_no_image(terraform, project):
     """REQ-020 SCN-020f — a plan shows the infrastructure before any image exists."""
     folder = deployed(project, "prod") / ".aetherdeploy/terraform/prod"
-    (folder / "main.tf").write_text(generate("micro"))
+    (folder / "main.tf").write_text(generate("micro"), encoding="utf-8")
     asyncio.run(execution_mod._terraform_plan_env(project, propose("micro"), "prod"))
     assert "@sha256:" in terraform.variables["plan"]["container_image"]
     (folder / "terraform.tfvars.json").write_text(json.dumps({"container_image": f"{REPO}@{DIGEST}"}))

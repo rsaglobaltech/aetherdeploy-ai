@@ -26,7 +26,7 @@ def prod(profile: str, folder: Path) -> Path:
     main_tf = TerraformGenerator().generate(proposal, "shop", "prod")["main.tf"]
     tf_dir = folder / ".aetherdeploy" / "terraform" / "prod"
     tf_dir.mkdir(parents=True)
-    (tf_dir / "main.tf").write_text(main_tf.replace("= true\n\n  # A version that never", "= false\n\n  # A version that never"))
+    (tf_dir / "main.tf").write_text(main_tf.replace("= true\n\n  # A version that never", "= false\n\n  # A version that never"), encoding="utf-8")
     (tf_dir / "terraform.tfvars.json").write_text(json.dumps({"container_image": "shop@sha256:" + "a" * 64}))
     return tf_dir
 
@@ -46,7 +46,7 @@ def test_scn_022b_022d_prod(profile, emulator, tmp_path, monkeypatch):  # noqa: 
     assert "No changes." in ok(terraform.plan(tf_dir)).stdout
 
     # The password: read it from Secrets Manager and look for it in the state.
-    state = (tf_dir / "terraform.tfstate").read_text()
+    state = (tf_dir / "terraform.tfstate").read_text(encoding="utf-8")
     ids = {r["name"]: r["instances"][0]["attributes"]["id"] for r in json.loads(state)["resources"]
            if r["type"] == "aws_secretsmanager_secret"}
     client = secrets_manager(emulator)
@@ -100,7 +100,7 @@ def test_scn_020d_a_site_reaches_its_bucket(emulator, tmp_path, monkeypatch):  #
     topology = ApplicationTopology(project_name="shop", profile="nano", service_count=1, services=[],
                                    all_hints=[], has_compose=False, compose_service_count=0)
     proposal = AWSProvider().recommend_architecture(topology.as_project_analysis(), ["prod"], topology=topology)
-    (tf_dir / "main.tf").write_text(TerraformGenerator().generate(proposal, "shop", "prod")["main.tf"])
+    (tf_dir / "main.tf").write_text(TerraformGenerator().generate(proposal, "shop", "prod")["main.tf"], encoding="utf-8")
     terraform = TerraformRunner(env=emulator.terraform_environment("us-east-1"))
     ok(terraform.init(tf_dir))
     ok(terraform.apply(tf_dir, auto_approve=True))

@@ -51,7 +51,7 @@ def test_scn_021c_the_balancer_is_private(profile, env):
 @pytest.mark.parametrize("profile", PROFILES)
 def test_scn_021c_checkov_blocks_no_profile(profile, tmp_path):
     """REQ-021 SCN-021c"""
-    (tmp_path / "main.tf").write_text(generate(profile))
+    (tmp_path / "main.tf").write_text(generate(profile), encoding="utf-8")
     result = run_policy_gate(tmp_path, enable_tfsec=False)
     assert result.report.tools_run == ["checkov"], result.report
     assert not result.blocked, [f.rule_id for f in result.blocked_by]

@@ -41,7 +41,7 @@ def version() -> str:
 
 def check(profile: str, main_tf: str, folder: Path, emulator) -> None:
     """Applies a template and plans it again; an error names the template and the emulator."""
-    (folder / "main.tf").write_text(main_tf)
+    (folder / "main.tf").write_text(main_tf, encoding="utf-8")
     terraform = TerraformRunner(env=emulator.terraform_environment("us-east-1"))
     for step in (terraform.init, lambda d: terraform.apply(d, auto_approve=True), terraform.plan):
         result = step(folder)

@@ -57,7 +57,7 @@ def destroy(project, confirmations):
 @pytest.fixture
 def prod(project, terraform):
     folder = deployed(project, "prod") / ".aetherdeploy" / "terraform" / "prod"
-    (folder / "main.tf").write_text(generate("small"))
+    (folder / "main.tf").write_text(generate("small"), encoding="utf-8")
     terraform.created = ["aws_vpc.main", "aws_rds_cluster.main", "aws_lb.main"]
     return project
 
