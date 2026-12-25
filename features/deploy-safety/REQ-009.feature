@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Una sesión guardada se reanuda
 
   @REQ-009

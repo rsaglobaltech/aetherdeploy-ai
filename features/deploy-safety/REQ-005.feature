@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Los secretos no llegan a la IA
 
   @REQ-005

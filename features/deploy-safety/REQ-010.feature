@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Promover genera y controla prod
 
   @REQ-010

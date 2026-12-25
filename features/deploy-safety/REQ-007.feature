@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Sin escáner no hay despliegue real
 
   @REQ-007

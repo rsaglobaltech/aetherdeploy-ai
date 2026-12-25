@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Todos los canales pasan por los mismos controles
 
   @REQ-006

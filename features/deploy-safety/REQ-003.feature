@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Una frase negada o dudosa no actúa
 
   @REQ-003

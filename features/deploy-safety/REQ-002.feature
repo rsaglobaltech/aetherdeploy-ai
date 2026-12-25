@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Destruir exige confirmar el entorno
 
   @REQ-002

@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: Un destino sin soporte se rechaza
 
   @REQ-011

@@ -6,3 +6,4 @@ Separate several words with commas.
 
 | Term | Definition | Avoid |
 | --- | --- | --- |
+| operator |  |  |

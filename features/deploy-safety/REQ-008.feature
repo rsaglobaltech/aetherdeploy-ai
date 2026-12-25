@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: La CLI termina deploy y destroy
 
   @REQ-008

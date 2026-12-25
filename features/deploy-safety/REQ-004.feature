@@ -1,4 +1,3 @@
-@change:fase-0-seguridad
 Feature: El entorno es explícito y conocido
 
   @REQ-004
