@@ -30,15 +30,13 @@ from ...docker.builder import (
     is_docker_available,
     push_image,
 )
+from ...models import PROFILE_NANO
+from ...projects import project_slug
 from ..context import _emitter_var
 from ..state import AetherState
 
 
 SKIP_ENVS: frozenset[str] = frozenset({"local"})
-
-
-def _project_slug(project_path: Path) -> str:
-    return project_path.resolve().name.lower().replace(" ", "-").replace("_", "-") or "app"
 
 
 def _is_build_disabled() -> bool:
@@ -77,6 +75,9 @@ async def build_node(state: AetherState) -> dict:
             "errors": [*state.get("errors", []), "No architecture proposal — cannot build image"],
         }
 
+    if getattr(getattr(proposal, "metadata", None), "profile", None) == PROFILE_NANO:
+        return {"current_step": "build_skipped"}  # a static site has files, not an image
+
     dockerfile = detect_dockerfile(project_path)
     if dockerfile is None:
         emit({
@@ -109,7 +110,7 @@ async def build_node(state: AetherState) -> dict:
         return {"current_step": "build_skipped"}
 
     tag = compute_image_tag(project_path)
-    project_name = _project_slug(project_path)
+    project_name = project_slug(project_path)
     results: dict[str, dict] = {}
     errors: list[str] = []
 
@@ -207,15 +208,9 @@ async def _build_and_push_aws(
     if not push.ok:
         return {"ok": False, "error": push.error or "docker push failed"}
 
-    latest_push = await push_image(
-        f"{repo.uri}:latest",
-        on_line=lambda line: emit({"type": "message", "role": "assistant", "content": line}),
-    )
-    if not latest_push.ok:
-        # latest is a convenience tag; don't fail the deploy if only :latest push fails
-        emit({"type": "message", "role": "assistant", "content": f"Warning: failed to push :latest tag — {latest_push.error}"})
-
-    image_uri = build.image_uri or f"{repo.uri}:{tag}"
+    # By digest, so what runs is exactly what was built. Without one the tag goes
+    # on, and the template refuses it before anything changes.
+    image_uri = f"{repo.uri}@{push.digest}" if push.digest else (build.image_uri or f"{repo.uri}:{tag}")
     # Templates declare `var.container_image`; aliasing here keeps Terraform
     # picking the freshly pushed tag without rewriting the templates.
     tfvars_path = _write_tfvars(

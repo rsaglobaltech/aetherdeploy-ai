@@ -1,0 +1,179 @@
+# ── Application ──────────────────────────────────────────────────────────────
+resource "aws_security_group" "app" {
+  name        = "${var.project_name}-${var.environment}-app"
+  description = "Application: only from the balancer"
+  vpc_id      = {{ vpc_id }}
+  ingress {
+    description     = "Balancer"
+    from_port       = var.container_port
+    to_port         = var.container_port
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
+  }
+  egress {
+    description = "Internet: images, AWS and other services"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_cloudwatch_log_group" "app" {
+  name              = "/ecs/${var.project_name}-${var.environment}"
+  retention_in_days = {{ 30 if environment == "prod" else 7 }}
+}
+
+data "aws_iam_policy_document" "ecs_tasks" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# What ECS needs to start the application: its image, logs and secrets.
+resource "aws_iam_role" "ecs_execution" {
+  name               = "${var.project_name}-${var.environment}-ecs-exec"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_execution" {
+  role       = aws_iam_role.ecs_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+# What the application itself may do.
+resource "aws_iam_role" "app" {
+  name               = "${var.project_name}-${var.environment}-app"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+}
+
+resource "aws_ecs_cluster" "main" {
+  name = "${var.project_name}-${var.environment}"
+  setting {
+    name  = "containerInsights"
+    value = "{{ "enabled" if autoscaling else "disabled" }}"
+  }
+}
+
+resource "aws_ecs_task_definition" "app" {
+  family                   = "${var.project_name}-${var.environment}"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "{{ cpu }}"
+  memory                   = "{{ memory }}"
+  execution_role_arn       = aws_iam_role.ecs_execution.arn
+  task_role_arn            = aws_iam_role.app.arn
+
+  container_definitions = jsonencode([{
+    name      = var.project_name
+    image     = var.container_image
+    essential = true
+    portMappings = [{
+      containerPort = var.container_port
+      protocol      = "tcp"
+    }]
+    environment = [
+      { name = "PORT", value = tostring(var.container_port) },
+      {% if has_service("database") %}
+      { name = "DB_HOST", value = aws_rds_cluster.main.endpoint },
+      { name = "DB_PORT", value = "5432" },
+      { name = "DB_NAME", value = aws_rds_cluster.main.database_name },
+      { name = "DB_USER", value = aws_rds_cluster.main.master_username },
+      {% endif %}
+      {% if has_service("cache") %}
+      { name = "REDIS_URL", value = local.redis_url },
+      {% endif %}
+      {% if has_service("queue") %}
+      { name = "QUEUE_URL", value = aws_sqs_queue.main.url },
+      { name = "AWS_REGION", value = var.aws_region },
+      {% endif %}
+    ]
+    secrets = [
+      {% if has_service("database") %}
+      { name = "DB_PASSWORD", valueFrom = aws_secretsmanager_secret.db_password.arn },
+      { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.db_url.arn },
+      {% endif %}
+    ]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = aws_cloudwatch_log_group.app.name
+        "awslogs-region"        = var.aws_region
+        "awslogs-stream-prefix" = "app"
+      }
+    }
+  }])
+}
+
+resource "aws_ecs_service" "app" {
+  name                              = "${var.project_name}-${var.environment}"
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.app.arn
+  desired_count                     = {{ 2 if environment == "prod" else 1 }}
+  launch_type                       = "FARGATE"
+  health_check_grace_period_seconds = 60
+  # The emulator does not run the container: locally the application runs in Docker.
+  wait_for_steady_state             = {{ "false" if environment == "local" else "true" }}
+
+  # A version that never becomes healthy gives way to the previous one.
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  network_configuration {
+    subnets          = {{ app_subnets }}
+    security_groups  = [aws_security_group.app.id]
+    assign_public_ip = {{ public_ip }}
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.app.arn
+    container_name   = var.project_name
+    container_port   = var.container_port
+  }
+
+  {% if autoscaling %}
+  lifecycle { ignore_changes = [desired_count] }
+  {% endif %}
+
+  depends_on = [
+    aws_lb_listener.http,
+    aws_iam_role_policy_attachment.ecs_execution,
+    {% if has_service("database") %}
+    aws_iam_role_policy.read_secrets,
+    aws_rds_cluster_instance.main,
+    aws_secretsmanager_secret_version.db_url,
+    {% endif %}
+  ]
+}
+
+{% if autoscaling %}
+resource "aws_appautoscaling_target" "ecs" {
+  max_capacity       = {{ 10 if environment == "prod" else 3 }}
+  min_capacity       = {{ 2 if environment == "prod" else 1 }}
+  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.app.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+}
+
+resource "aws_appautoscaling_policy" "app" {
+  for_each           = { cpu = ["ECSServiceAverageCPUUtilization", 70], memory = ["ECSServiceAverageMemoryUtilization", 80] }
+  name               = "${var.project_name}-${var.environment}-${each.key}"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.ecs.resource_id
+  scalable_dimension = aws_appautoscaling_target.ecs.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.ecs.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = each.value[1]
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+    predefined_metric_specification { predefined_metric_type = each.value[0] }
+  }
+}
+{% endif %}

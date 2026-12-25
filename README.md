@@ -141,11 +141,12 @@ You get a chat-like interface with live progress, proposal panels, and credentia
 │  ✓ Stack detected: Python + FastAPI (profile: SMALL)                         │
 │                                                                              │
 │  ┌─ Architecture Proposal ─────────────────────────────────────────────────┐│
-│  │  Provider: AWS  ·  Region: us-east-1  ·  Est. cost: ~$35-85/month       ││
+│  │  Provider: AWS  ·  Region: us-east-1  ·  Est. cost: ~$82-585/month      ││
 │  │                                                                          ││
-│  │  compute    Lambda + API Gateway          ~$0-50    serverless API       ││
-│  │  database   DynamoDB On-Demand            ~$0-25    no schema needed     ││
-│  │  networking API Gateway HTTP API          ~$0-15    low-overhead routing ││
+│  │  compute    ECS Fargate                   ~$20-120  containers           ││
+│  │  networking CloudFront + ALB              ~$16-60   HTTPS address        ││
+│  │  database   RDS Aurora Serverless v2      ~$45-400  PostgreSQL           ││
+│  │  secrets    Secrets Manager               ~$1-5     database credentials ││
 │  └──────────────────────────────────────────────────────────────────────────┘│
 │                                                                              │
 │  Proceed with this proposal? [Y/n]  _                                        │
@@ -197,14 +198,34 @@ is Amazon's local emulator; Amazon publishes no image, so the first deployment b
 
 `feature`, `hotfix` and `prod` need, in this order: your approval, AWS credentials, secrets, policy, cost, quotas and image checks.
 [Checkov](https://www.checkov.io) must be installed (`pip install checkov`); without a scanner the deployment stops.
-Rule `CKV_AWS_260` (port 80 open to the internet) always blocks, so the templates with a server cannot be deployed
-to `feature`, `hotfix` or `prod` until they support HTTPS.
+Rule `CKV_AWS_260` (port 80 open to the internet) always blocks; no template opens it.
+
+The project also needs:
+
+- **One application.** A project with several (services built by Compose, or folders without a root Dockerfile) is refused.
+- **A Dockerfile**, if it has a server. The application must listen on the port in `PORT`.
+- **Its compiled files**, if it is a static site: run its build before deploying.
+- Terraform 1.11 or later, and `pip install "aetherdeploy[aws]"`.
+
+### What a server gets on AWS
+
+- **Address:** `https://….cloudfront.net`, with no domain to buy. HTTP is redirected to HTTPS. The balancer has no public
+  address. CloudFront does not support gRPC here, and the application sees HTTP: read `CloudFront-Forwarded-Proto`.
+- **Image:** the one just built, by digest.
+- **Database:** `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. The password lives in
+  Secrets Manager, never in Terraform's state. A cache gives `REDIS_URL`, and a queue, `QUEUE_URL`.
+- **Logs:** CloudWatch, `/ecs/<project>-<environment>`; 30 days in `prod` and 7 elsewhere.
+- **Rollback:** a version that does not become healthy gives way to the previous one, and the deployment ends with an
+  error. Database migrations are not undone.
 
 ### Destroy
 
 ```bash
 aetherdeploy destroy --env hotfix   # asks you to type: hotfix
 ```
+
+In `prod`, the database and the balancer are protected against deletion. The protection is removed only after you type
+the name, and the database leaves a final snapshot. Container images stay in ECR in every environment.
 
 ### Feature → Prod promotion
 
@@ -231,14 +252,8 @@ The proposal engine runs two passes:
 Service selection matrices pick a default service for each purpose (compute, database, cache, …) based on detected project signals. No LLM needed — instant.
 
 **Pass 2 — LLM optimization** *(single API call)*  
-The LLM receives the baseline proposal and the full `SERVICE_ALTERNATIVES` catalog with cost bounds and compatibility rules. It replaces each service with the cheapest valid option, then returns security notes and a rationale.
-
-```
-ECS Fargate ($80-300) → Lambda + API Gateway ($0-50)   saves ~$80/month
-Aurora Serverless   → DynamoDB On-Demand ($0-25)       saves ~$150/month
-
-Total: ~$35-85/month  (was ~$230-500)
-```
+The LLM receives the baseline proposal and the full `SERVICE_ALTERNATIVES` catalog with cost bounds and compatibility rules. It may suggest cheaper options, security notes and a rationale. A suggestion is
+applied only if the template of the project can create it, and costs always come from the catalog.
 
 If the LLM is unavailable, the baseline proposal is used unchanged — the agent never blocks.
 

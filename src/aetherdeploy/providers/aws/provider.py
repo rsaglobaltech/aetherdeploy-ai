@@ -11,7 +11,7 @@ from ...models import (
     PROFILE_STANDARD, PROFILE_LARGE, PROFILE_ENTERPRISE,
 )
 from ..base import CloudProvider
-from .services import CDN, COMPUTE_MATRIX, NETWORKING, STORAGE_MATRIX
+from .services import COMPUTE_MATRIX, NETWORKING, STORAGE_MATRIX, cost_range, find_option
 
 
 class AWSProvider(CloudProvider):
@@ -27,8 +27,25 @@ class AWSProvider(CloudProvider):
         topology: ApplicationTopology | None = None,
     ) -> ArchitectureProposal:
         if topology is not None:
-            return self._propose_for_profile(topology, environments)
-        return self._propose_legacy(analysis, environments)
+            proposal = self._propose_for_profile(topology, environments)
+        else:
+            proposal = self._propose_legacy(analysis, environments)
+        return self._priced(proposal)
+
+    @staticmethod
+    def _priced(proposal: ArchitectureProposal) -> ArchitectureProposal:
+        """Fills every cost from the catalog, the only place that holds them."""
+        low = high = 0
+        for service in proposal.services:
+            option = find_option(service.purpose, service.service_name)
+            if option is None:
+                raise ValueError(f"'{service.service_name}' has no cost in the AWS catalog")
+            service.estimated_monthly_cost = cost_range(option)
+            low, high = low + option["cost_low"], high + option["cost_high"]
+        proposal.total_estimated_cost = f"~${low}-{high}/month"
+        if proposal.metadata:
+            proposal.metadata.cost_low_usd, proposal.metadata.cost_high_usd = low, high
+        return proposal
 
     def _propose_legacy(
         self, analysis: ProjectAnalysis, environments: list[str]
@@ -41,7 +58,6 @@ class AWSProvider(CloudProvider):
             service_name=compute["service"],
             purpose="compute",
             justification=compute["justification"],
-            estimated_monthly_cost=compute["cost"],
             terraform_resource=compute["resource"],
         ))
 
@@ -50,7 +66,6 @@ class AWSProvider(CloudProvider):
             service_name=NETWORKING["service"],
             purpose="networking",
             justification=NETWORKING["justification"],
-            estimated_monthly_cost=NETWORKING["cost"],
             terraform_resource=NETWORKING["resource"],
         ))
 
@@ -61,7 +76,6 @@ class AWSProvider(CloudProvider):
                 service_name=db["service"],
                 purpose="database",
                 justification=db["justification"],
-                estimated_monthly_cost=db["cost"],
                 terraform_resource=db["resource"],
             ))
 
@@ -72,37 +86,22 @@ class AWSProvider(CloudProvider):
                 service_name=cache["service"],
                 purpose="cache",
                 justification=cache["justification"],
-                estimated_monthly_cost=cache["cost"],
                 terraform_resource=cache["resource"],
             ))
-
-        # 5 — CDN (fullstack or if there are assets)
-        if "fullstack" in analysis.infrastructure_hints or analysis.has_dockerfile:
-            services.append(ServiceRecommendation(
-                service_name=CDN["service"],
-                purpose="cdn",
-                justification=CDN["justification"],
-                estimated_monthly_cost=CDN["cost"],
-                terraform_resource=CDN["resource"],
-            ))
-
-        total = self._estimate_total(services)
 
         return ArchitectureProposal(
             provider="aws",
             region=self.region,
             services=services,
-            total_estimated_cost=total,
             security_notes=[
                 "IAM roles with minimum privilege per service",
                 "Secrets Manager for credentials (no plaintext environment variables)",
                 "Restrictive Security Groups — only necessary ports exposed",
-                "ALB with SSL/TLS certificate managed by ACM",
+                "HTTPS on CloudFront; the balancer has no public address",
             ],
             scalability_notes=[
                 "ECS Service auto-scaling based on CPU and memory",
-                "Aurora Serverless automatically scales between 0.5 and 128 ACU",
-                "CloudFront caches responses at the edge — reduces load on the origin",
+                "Aurora Serverless scales between 0.5 and 16 ACU",
             ],
             environments={
                 env: EnvironmentConfig(
@@ -146,8 +145,6 @@ class AWSProvider(CloudProvider):
     def _make_metadata(
         self,
         profile: str,
-        cost_low: int,
-        cost_high: int,
         deploy_time: str,
         confidence: float = 0.9,
     ) -> ProposalMetadata:
@@ -155,8 +152,8 @@ class AWSProvider(CloudProvider):
             profile=profile,
             confidence=confidence,
             deploy_time_estimate=deploy_time,
-            cost_low_usd=cost_low,
-            cost_high_usd=cost_high,
+            cost_low_usd=0,  # filled by _priced
+            cost_high_usd=0,
         )
 
     def _propose_static_site(
@@ -167,7 +164,6 @@ class AWSProvider(CloudProvider):
                 service_name="S3 + CloudFront",
                 purpose="hosting",
                 justification="Static site: S3 for files + CloudFront global CDN",
-                estimated_monthly_cost="~$1-10",
                 terraform_resource="aws_s3_bucket",
             ),
         ]
@@ -175,11 +171,10 @@ class AWSProvider(CloudProvider):
             provider="aws",
             region=self.region,
             services=services,
-            total_estimated_cost="~$1-10/month",
             security_notes=["Private S3 bucket with access only via CloudFront OAC"],
             scalability_notes=["CloudFront scales globally without additional configuration"],
             environments=self._make_envs(environments),
-            metadata=self._make_metadata(PROFILE_NANO, 1, 10, "2–3 min"),
+            metadata=self._make_metadata(PROFILE_NANO, "2–3 min"),
             cloud_mappings={"is-frontend-only": "S3 + CloudFront"},
         )
 
@@ -191,14 +186,12 @@ class AWSProvider(CloudProvider):
                 service_name="ECS Fargate",
                 purpose="compute",
                 justification="Stateless container service: Fargate with VPC and ALB, no EC2 management",
-                estimated_monthly_cost="~$20-60",
                 terraform_resource="aws_ecs_cluster",
             ),
             ServiceRecommendation(
-                service_name="VPC + ALB",
+                service_name="CloudFront + ALB",
                 purpose="networking",
-                justification="Public ALB for traffic ingress; ECS tasks on public subnets",
-                estimated_monthly_cost="~$5-20",
+                justification="HTTPS address on CloudFront; the balancer has no public address",
                 terraform_resource="aws_vpc",
             ),
         ]
@@ -206,17 +199,15 @@ class AWSProvider(CloudProvider):
             provider="aws",
             region=self.region,
             services=services,
-            total_estimated_cost="~$25-80/month",
             security_notes=[
                 "Minimum IAM execution role for ECS tasks",
-                "ALB security group restricts access to port 80/443 only",
+                "HTTPS on CloudFront; the balancer has no public address",
             ],
             scalability_notes=[
-                "ECS Service auto-scales based on CPU/memory",
-                "ALB distributes traffic across task replicas",
+                "Two copies of the application in prod, one elsewhere",
             ],
             environments=self._make_envs(environments),
-            metadata=self._make_metadata(PROFILE_MICRO, 25, 80, "4–6 min"),
+            metadata=self._make_metadata(PROFILE_MICRO, "15–30 min"),
             cloud_mappings={"api-only": "ECS Fargate"},
         )
 
@@ -229,28 +220,24 @@ class AWSProvider(CloudProvider):
                 service_name="ECS Fargate",
                 purpose="compute",
                 justification="Container service with VPC access to Aurora and Secrets Manager",
-                estimated_monthly_cost="~$20-60",
                 terraform_resource="aws_ecs_cluster",
             ),
             ServiceRecommendation(
-                service_name="VPC + ALB",
+                service_name="CloudFront + ALB",
                 purpose="networking",
-                justification="Private subnets for DB; public ALB for ingress",
-                estimated_monthly_cost="~$5-20",
+                justification="HTTPS address on CloudFront; balancer and database in private subnets",
                 terraform_resource="aws_vpc",
             ),
             ServiceRecommendation(
                 service_name="RDS Aurora Serverless v2",
                 purpose="database",
-                justification="Aurora Serverless v2 scales to 0 in dev, no always-on instance",
-                estimated_monthly_cost="~$20-80",
+                justification="PostgreSQL that scales with the load, in private subnets",
                 terraform_resource="aws_rds_cluster",
             ),
             ServiceRecommendation(
                 service_name="Secrets Manager",
                 purpose="secrets",
-                justification="DB credentials injected as secrets — never in environment variables",
-                estimated_monthly_cost="~$1-5",
+                justification="Database credentials, given to the application when it starts",
                 terraform_resource="aws_secretsmanager_secret",
             ),
         ]
@@ -259,26 +246,23 @@ class AWSProvider(CloudProvider):
                 service_name="ElastiCache Redis",
                 purpose="cache",
                 justification="Redis cache detected in the project",
-                estimated_monthly_cost="~$15-60",
                 terraform_resource="aws_elasticache_cluster",
             ))
-        total = self._estimate_total(services)
         return ArchitectureProposal(
             provider="aws",
             region=self.region,
             services=services,
-            total_estimated_cost=total,
             security_notes=[
                 "IAM execution role with minimum privilege for ECS tasks",
                 "Secrets Manager for DB credentials — injected at runtime",
                 "Aurora in private subnets — no direct internet access",
             ],
             scalability_notes=[
-                "ECS Service auto-scales on demand",
-                "Aurora Serverless v2 scales between 0.5 and 8 ACU automatically",
+                "Two copies of the application in prod, one elsewhere",
+                "Aurora Serverless v2 scales between 0.5 and 8 ACU",
             ],
             environments=self._make_envs(environments),
-            metadata=self._make_metadata(PROFILE_SMALL, 46, 165, "6–10 min"),
+            metadata=self._make_metadata(PROFILE_SMALL, "15–30 min"),
             cloud_mappings={"has-database": "RDS Aurora Serverless v2", "api-only": "ECS Fargate"},
         )
 
@@ -290,15 +274,13 @@ class AWSProvider(CloudProvider):
             ServiceRecommendation(
                 service_name="ECS Fargate",
                 purpose="compute",
-                justification="2–4 services: ECS Fargate multi-task with Service Connect",
-                estimated_monthly_cost="~$40-120",
+                justification="Container service that scales with its load",
                 terraform_resource="aws_ecs_cluster",
             ),
             ServiceRecommendation(
-                service_name="VPC + ALB",
+                service_name="CloudFront + ALB + NAT",
                 purpose="networking",
-                justification="VPC private with ALB and target groups per service",
-                estimated_monthly_cost="~$20-40",
+                justification="HTTPS address on CloudFront; balancer, application and data in private subnets",
                 terraform_resource="aws_vpc",
             ),
         ]
@@ -307,7 +289,6 @@ class AWSProvider(CloudProvider):
                 service_name="RDS Aurora Serverless v2",
                 purpose="database",
                 justification="Relational database managed with auto-scaling",
-                estimated_monthly_cost="~$50-200",
                 terraform_resource="aws_rds_cluster",
             ))
         if "has-cache" in hints:
@@ -315,36 +296,31 @@ class AWSProvider(CloudProvider):
                 service_name="ElastiCache Redis",
                 purpose="cache",
                 justification="Redis cache detected in the project",
-                estimated_monthly_cost="~$15-80",
                 terraform_resource="aws_elasticache_cluster",
             ))
         if "has-queue" in hints:
             services.append(ServiceRecommendation(
                 service_name="SQS",
                 purpose="queue",
-                justification="Queue for messages to decouple services",
-                estimated_monthly_cost="~$1-20",
+                justification="Queue for background work",
                 terraform_resource="aws_sqs_queue",
             ))
-        total = self._estimate_total(services)
         return ArchitectureProposal(
             provider="aws",
             region=self.region,
             services=services,
-            total_estimated_cost=total,
             security_notes=[
                 "IAM roles with minimum privilege per task ECS",
                 "Secrets Manager for credentials",
-                "Security Groups restrictively between services",
-                "ALB with HTTPS and ACM certificate",
+                "HTTPS on CloudFront; the balancer has no public address",
             ],
             scalability_notes=[
-                "ECS Service auto-scaling by CPU/memoria",
+                "ECS Service auto-scaling by CPU and memory",
                 "ALB distributes traffic between replicas",
                 "Aurora Serverless scales automatically",
             ],
             environments=self._make_envs(environments),
-            metadata=self._make_metadata(PROFILE_STANDARD, 80, 300, "8–12 min"),
+            metadata=self._make_metadata(PROFILE_STANDARD, "15–30 min"),
             cloud_mappings={"multi-service": "ECS Fargate", "has-database": "RDS Aurora"},
         )
 
@@ -355,17 +331,15 @@ class AWSProvider(CloudProvider):
         is_enterprise = topology.profile == PROFILE_ENTERPRISE
         services = [
             ServiceRecommendation(
-                service_name="ECS Fargate (multi-service)",
+                service_name="ECS Fargate",
                 purpose="compute",
-                justification=f"{topology.service_count} services in ECS Fargate with Service Connect",
-                estimated_monthly_cost="~$100-400",
+                justification="Container service that scales with its load, two copies in prod",
                 terraform_resource="aws_ecs_cluster",
             ),
             ServiceRecommendation(
-                service_name="VPC + ALB + Service Connect",
+                service_name="CloudFront + ALB + NAT",
                 purpose="networking",
-                justification="VPC with private subnets, ALB public, Service Connect for service mesh",
-                estimated_monthly_cost="~$30-60",
+                justification="HTTPS address on CloudFront; private subnets with one NAT per zone",
                 terraform_resource="aws_vpc",
             ),
         ]
@@ -374,23 +348,20 @@ class AWSProvider(CloudProvider):
                 service_name="RDS Aurora Serverless v2",
                 purpose="database",
                 justification="Relational database managed",
-                estimated_monthly_cost="~$80-300",
                 terraform_resource="aws_rds_cluster",
             ))
         if "has-cache" in hints:
             services.append(ServiceRecommendation(
-                service_name="ElastiCache Redis",
+                service_name="ElastiCache Redis (replicated)",
                 purpose="cache",
                 justification="Distributed cache for sessions and intermediate results",
-                estimated_monthly_cost="~$30-100",
                 terraform_resource="aws_elasticache_replication_group",
             ))
         if "has-queue" in hints:
             services.append(ServiceRecommendation(
-                service_name="SQS + SNS",
+                service_name="SQS",
                 purpose="queue",
-                justification="Asynchronous messaging between microservices",
-                estimated_monthly_cost="~$5-50",
+                justification="Queue for background work",
                 terraform_resource="aws_sqs_queue",
             ))
         if is_enterprise and "has-payment" in hints:
@@ -398,33 +369,28 @@ class AWSProvider(CloudProvider):
                 service_name="WAF + Shield Standard",
                 purpose="security",
                 justification="WAF mandatory for projects with payment processing (PCI-DSS)",
-                estimated_monthly_cost="~$20-60",
                 terraform_resource="aws_wafv2_web_acl",
             ))
-        total = self._estimate_total(services)
         security_notes = [
             "IAM roles with minimum privilege per task ECS",
             "Secrets Manager for all credentials",
             "Private subnets for DB and cache — no direct internet access",
         ]
         if is_enterprise:
-            security_notes.append("WAF active — OWASP Top 10 rules enabled")
-            security_notes.append("VPC Flow Logs + CloudTrail for complete auditing")
+            security_notes.append("WAF active — AWS's common rules enabled")
         return ArchitectureProposal(
             provider="aws",
             region=self.region,
             services=services,
-            total_estimated_cost=total,
             security_notes=security_notes,
             scalability_notes=[
-                "ECS Service auto-scaling independently per service",
-                "Service Connect manages discovery and circuit breaking",
+                "ECS Service auto-scaling by CPU and memory",
                 "Aurora Serverless v2 scales between 0.5 and 128 ACU",
             ],
             environments=self._make_envs(environments),
             metadata=self._make_metadata(
                 topology.profile,
-                200, 700, "12–20 min",
+                "15–30 min",
                 confidence=0.85,
             ),
             cloud_mappings={
@@ -469,20 +435,3 @@ class AWSProvider(CloudProvider):
 
         # Default seguro
         return COMPUTE_MATRIX[("monolith", "api-only")]
-
-    def _estimate_total(self, services: list[ServiceRecommendation]) -> str:
-        low, high = 0, 0
-        for svc in services:
-            cost = svc.estimated_monthly_cost.replace("~$", "").replace("/mes", "")
-            if "-" in cost:
-                parts = cost.split("-")
-                low += int(parts[0])
-                high += int(parts[1])
-            else:
-                try:
-                    v = int(cost)
-                    low += v
-                    high += v
-                except ValueError:
-                    pass
-        return f"~${low}-{high}/mes"

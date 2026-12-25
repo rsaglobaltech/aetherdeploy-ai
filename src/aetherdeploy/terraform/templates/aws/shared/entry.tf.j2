@@ -1,0 +1,116 @@
+# ── Entry: CloudFront (HTTPS) → private balancer ─────────────────────────────
+# The balancer has no public address. Only CloudFront reaches it, inside AWS's network.
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+resource "aws_security_group" "alb" {
+  name        = "${var.project_name}-${var.environment}-alb"
+  description = "Balancer: only from CloudFront"
+  vpc_id      = {{ vpc_id }}
+  ingress {
+    description     = "CloudFront"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
+  }
+  egress {
+    description = "To the application"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_lb" "main" {
+  name                       = "${var.project_name}-${var.environment}"
+  internal                   = true
+  load_balancer_type         = "application"
+  security_groups            = [aws_security_group.alb.id]
+  subnets                    = {{ private_subnets }}
+  enable_deletion_protection = var.deletion_protection
+  drop_invalid_header_fields = true
+}
+
+resource "aws_lb_target_group" "app" {
+  name_prefix          = "app-"
+  port                 = var.container_port
+  protocol             = "HTTP"
+  vpc_id               = {{ vpc_id }}
+  target_type          = "ip"
+  deregistration_delay = 30
+  health_check {
+    path                = "{{ app.health_path }}"
+    matcher             = "200-499" # anything but a server error: "/" may have nothing
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 30
+    timeout             = 5
+  }
+  # A new port needs a new group, and the listener must move to it first.
+  lifecycle { create_before_destroy = true }
+}
+
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.main.arn
+  port              = 80
+  protocol          = "HTTP"
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app.arn
+  }
+}
+
+resource "aws_cloudfront_vpc_origin" "app" {
+  vpc_origin_endpoint_config {
+    name                   = "${var.project_name}-${var.environment}"
+    arn                    = aws_lb.main.arn
+    http_port              = 80
+    https_port             = 443
+    origin_protocol_policy = "http-only"
+    origin_ssl_protocols {
+      items    = ["TLSv1.2"]
+      quantity = 1
+    }
+  }
+  depends_on = [aws_lb_listener.http]
+}
+
+data "aws_cloudfront_cache_policy" "none" { name = "Managed-CachingDisabled" }
+
+# Everything the visitor sent, plus CloudFront-Forwarded-Proto: how they came in.
+data "aws_cloudfront_origin_request_policy" "all" { name = "Managed-AllViewerAndCloudFrontHeaders-2022-06" }
+
+resource "aws_cloudfront_distribution" "app" {
+  enabled = true
+  comment = "${var.project_name}-${var.environment}"
+
+  origin {
+    domain_name = aws_lb.main.dns_name
+    origin_id   = "app"
+    vpc_origin_config { vpc_origin_id = aws_cloudfront_vpc_origin.app.id }
+  }
+
+  default_cache_behavior {
+    target_origin_id         = "app"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = true
+    cache_policy_id          = data.aws_cloudfront_cache_policy.none.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all.id
+  }
+
+  restrictions {
+    geo_restriction { restriction_type = "none" }
+  }
+
+  viewer_certificate { cloudfront_default_certificate = true }
+}
+
+output "app_url" {
+  value       = "https://${aws_cloudfront_distribution.app.domain_name}"
+  description = "Address of the application"
+}

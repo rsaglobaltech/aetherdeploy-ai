@@ -20,14 +20,21 @@ class FakeTerraform:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.fail_apply = False
+        self.outputs: dict = {}
+        self.created: list[str] = []
+        self.variables: dict[str, dict | None] = {}
+        self.targets: list[str] = []
 
     def is_available(self) -> bool:
         return True
 
+    def resources(self, tf_dir) -> list[str]:
+        return self.created
+
     def _run(self, command: str, tf_dir) -> SimpleNamespace:
         self.calls.append((command, Path(tf_dir).name))
         ok = not (command == "apply" and self.fail_apply)
-        return SimpleNamespace(ok=ok, stdout="{}", stderr="" if ok else "Error: apply failed", returncode=0 if ok else 1)
+        return SimpleNamespace(ok=ok, stdout=json.dumps(self.outputs), stderr="" if ok else "Error: apply failed", returncode=0 if ok else 1)
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -39,6 +46,8 @@ class FakeTerraform:
             return self._run(command, tf_dir)
 
         async def stream(tf_dir, *args, **kwargs):
+            self.variables[command] = kwargs.get("vars")
+            self.targets += kwargs.get("targets") or []
             return self._run(command, tf_dir)
 
         return stream if name.endswith("_streaming") else call

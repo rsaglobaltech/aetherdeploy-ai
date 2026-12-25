@@ -2,15 +2,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ...analyzers.health_path import find_health_path
 from ...config import get_config
+from ...docker.composer import app_port
 from ...environments import validate_environments
+from ...projects import project_slug
 from ...providers import get_provider
-from ...terraform.generator import TerraformGenerator
+from ...terraform.generator import AppRuntime, TerraformGenerator, missing_services
 from ...terraform.state_backend import ensure_state_backend
 from ..context import _emitter_var
 from ..state import AetherState
 
 _generator = TerraformGenerator()
+
+
+def runtime_of(analysis, project_path: Path) -> AppRuntime:
+    """The port and the health check of this project, not of a typical one."""
+    if analysis is None:
+        return AppRuntime()
+    return AppRuntime(port=app_port(analysis), health_path=find_health_path(project_path, analysis) or "/")
 
 
 async def generation_node(state: AetherState) -> dict:
@@ -29,7 +39,8 @@ async def generation_node(state: AetherState) -> dict:
 
     emit({"type": "progress", "step": "generation_start", "percentage": 60})
     emit({"type": "message", "role": "assistant", "content": "Generating infrastructure as code..."})
-    project_name = Path(project_path).resolve().name.lower().replace(" ", "-").replace("_", "-") or "app"
+    project_name = project_slug(Path(project_path))
+    app = runtime_of(state.get("project_analysis"), Path(project_path))
     all_configs: dict[str, str] = {}
     backend_bootstraps: dict[str, dict] = {}
     use_remote_backend = get_config().state_backend == "remote"
@@ -43,7 +54,12 @@ async def generation_node(state: AetherState) -> dict:
         if env != "local" and use_remote_backend:
             backend = provider.get_terraform_backend_config(env, project_name)
 
-        configs = _generator.generate(proposal, project_name, environment=env, backend_config=backend)
+        configs = _generator.generate(proposal, project_name, environment=env, backend_config=backend, app=app)
+        missing = missing_services(proposal, configs["main.tf"]) if proposal.provider == "aws" else []
+        if missing:
+            error = f"The template does not create what was proposed: {', '.join(missing)}. Nothing was generated."
+            emit({"type": "message", "role": "assistant", "content": error})
+            return {"current_step": "generation_error", "errors": [*state.get("errors", []), error]}
         all_configs.update({f"{env}/{k}": v for k, v in configs.items()})
 
         if not dry_run:

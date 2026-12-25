@@ -41,8 +41,8 @@ class ServiceRecommendation:
     service_name: str
     purpose: str
     justification: str
-    estimated_monthly_cost: str
-    terraform_resource: str
+    estimated_monthly_cost: str = ""
+    terraform_resource: str = ""
 
 
 @dataclass

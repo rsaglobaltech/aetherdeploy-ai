@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 import jinja2
 
-from ..models import ArchitectureProposal, PROFILE_LARGE, PROFILE_ENTERPRISE
+from ..models import ArchitectureProposal
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 
@@ -18,6 +20,23 @@ _PROFILE_TO_TIER: dict[str, str] = {
     "large":      "large",
     "enterprise": "large",   # enterprise uses the large template (adds WAF via has_service)
 }
+
+
+@dataclass(frozen=True)
+class AppRuntime:
+    """What the infrastructure has to know about the application."""
+
+    port: int = 8080
+    health_path: str = "/"
+
+
+def missing_services(proposal: ArchitectureProposal, main_tf: str) -> list[str]:
+    """Proposed resources that the generated Terraform would not create."""
+    created = set(re.findall(r'^resource "(\w+)"', main_tf, re.MULTILINE))
+    if 'module "vpc"' in main_tf:
+        created.add("aws_vpc")
+    return [s.terraform_resource for s in proposal.services
+            if s.terraform_resource and s.terraform_resource not in created]
 
 
 class TerraformGenerator:
@@ -41,11 +60,12 @@ class TerraformGenerator:
         project_name: str,
         environment: str = "prod",
         backend_config: dict | None = None,
+        app: AppRuntime = AppRuntime(),
     ) -> dict[str, str]:
         """Retorna {filename: hcl_content} para todos los ficheros a escribir."""
         service_names = {svc.purpose for svc in proposal.services}
         compute_svc = next((s for s in proposal.services if s.purpose == "compute"), None)
-        exposed_port = 8080
+        by_purpose = {svc.purpose: svc.terraform_resource for svc in proposal.services}
 
         ctx = {
             "proposal": proposal,
@@ -53,9 +73,11 @@ class TerraformGenerator:
             "environment": environment,
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "backend": backend_config,
-            "exposed_port": exposed_port,
+            "app": app,
+            "exposed_port": app.port,  # GCP and Azure templates
             "compute_resource": compute_svc.terraform_resource if compute_svc else "",
             "has_service": lambda purpose: purpose in service_names,
+            "resource_for": by_purpose.get,
         }
 
         # Determine which template to use based on metadata profile
@@ -74,7 +96,7 @@ class TerraformGenerator:
 
         return {
             "main.tf": main_tf,
-            ".terraform-version": "1.9.0\n",
+            ".terraform-version": "1.11.0\n",
         }
 
     def _resolve_template(self, proposal: ArchitectureProposal) -> str:

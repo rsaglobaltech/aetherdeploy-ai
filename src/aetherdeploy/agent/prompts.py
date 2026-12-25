@@ -62,10 +62,7 @@ If no alternative exists for a purpose, keep the matrix default unchanged
     {
       "purpose": "<purpose string — must match a proposed service's purpose>",
       "service": "<service name from catalog>",
-      "resource": "<terraform resource from catalog>",
-      "justification": "<why this is cheapest AND fits the project — max 150 chars>",
-      "cost_range": "<e.g. '~$0-50'>",
-      "saving_vs_default": "<e.g. 'saves ~$50/month vs Aurora' — empty string if no saving>"
+      "justification": "<why this is cheapest AND fits the project — max 150 chars>"
     }
   ],
   "rationale": "<executive summary of cost decisions — max 300 chars>",
@@ -79,6 +76,7 @@ Rules:
   matrix default (same service = no override needed).
 - All strings must be in the same language as the user's instruction.
 - Never hallucinate services not in the catalog.
+- Never write prices or savings: they are taken from the catalog.
 """
 
 # ---------------------------------------------------------------------------

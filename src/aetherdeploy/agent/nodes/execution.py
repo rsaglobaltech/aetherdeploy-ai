@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 from pathlib import Path
@@ -19,6 +20,8 @@ from ...emulator import EmulatorError, project_id
 from ...emulator import runner as emulator_runner
 from ...environments import validate_environments
 from ...models import DeploymentResult
+from ...projects import project_slug
+from ...providers.aws import running, site
 from ...terraform.runner import TerraformRunner
 from ..context import _emitter_var  # noqa: F401 — re-exported for backward compat
 from ..state import AetherState
@@ -348,6 +351,10 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
     if not init.ok:
         return {"success": False, "error": _extract_tf_error(init.stderr or init.stdout)}
 
+    problem = await _remove_protection(tf_dir, env, _fwd)
+    if problem:
+        return {"success": False, "error": problem}
+
     emit({"type": "progress", "step": f"{env}_tf_destroy", "percentage": 60})
     emit({"type": "message", "role": "assistant", "content": f"Destroying infrastructure for '{env}'..."})
     destroy = await _terraform.destroy_streaming(
@@ -360,6 +367,31 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
 
     emit({"type": "progress", "step": f"{env}_destroy_done", "percentage": 100})
     return {"success": True}
+
+
+async def _remove_protection(tf_dir: Path, env: str, on_line) -> str | None:
+    """Lets AWS delete what prod protects. Only runs once a person has confirmed
+    the environment. Returns the error, if any.
+
+    It only touches what still exists: aiming at something already deleted would
+    create it again.
+    """
+    if 'variable "deletion_protection"' not in _read(tf_dir / "main.tf"):
+        return None
+    protected = [r for r in _terraform.resources(tf_dir) if r in ("aws_rds_cluster.main", "aws_lb.main")]
+    if env != "prod" or not protected:
+        return None
+    _emitter_var.get()({"type": "message", "role": "assistant", "content": f"Removing the deletion protection of '{env}'..."})
+    result = await _terraform.apply_streaming(
+        tf_dir, vars={"deletion_protection": "false"}, auto_approve=True, targets=protected, on_line=on_line)
+    return None if result.ok else _extract_tf_error(result.stderr or result.stdout)
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 async def _deploy_local(project_path: Path, analysis, proposal) -> dict:
@@ -519,27 +551,73 @@ async def _deploy_prod(project_path: Path, analysis, proposal, env: str) -> dict
     emit({"type": "progress", "step": "tf_apply", "percentage": 84})
     emit({"type": "message", "role": "assistant", "content": "Applying infrastructure..."})
     apply = await _terraform.apply_streaming(tf_dir, auto_approve=True, on_line=_fwd)
+    version = await asyncio.to_thread(_check_version, project_path, tf_dir, proposal, env)
+    if version.get("error") and (apply.ok or version["replaced"]):
+        error = version["error"]
+        if not apply.ok:  # it may have failed before reaching the version
+            error += f"\nTerraform: {_extract_tf_error(apply.stderr or apply.stdout)}"
+        return {"success": False, "error": error, "running_image": version["running_image"]}
     if not apply.ok:
         return {"success": False, "error": _extract_tf_error(apply.stderr or apply.stdout)}
 
     emit({"type": "progress", "step": "tf_output", "percentage": 98})
-    output = _terraform.output(tf_dir)
-    endpoints = _extract_endpoints(output.stdout)
+    outputs = _terraform.output(tf_dir).stdout
+    endpoints = _extract_endpoints(outputs)
+    try:
+        await asyncio.to_thread(_publish_site, project_path, outputs, proposal)
+    except Exception as exc:  # noqa: BLE001 — whatever AWS answers, the site is not published
+        return {"success": False, "error": f"The site could not be uploaded: {_redact_secrets(str(exc))}"}
 
     health = await _run_health_checks(endpoints, analysis, env)
     emit({"type": "progress", "step": "prod_done", "percentage": 100})
+    result = {"endpoints": endpoints, "health": _health_to_dict(health)}
+    if version:
+        result["running_image"] = version["running_image"]
+        emit({"type": "message", "role": "assistant", "content": f"Version running in '{env}': {version['running_image']}"})
     if not health.ok:
-        return {
-            "success": False,
-            "error": f"Post-deploy health checks failed:\n{health.summary()}",
-            "endpoints": endpoints,
-            "health": _health_to_dict(health),
-        }
-    return {
-        "success": True,
-        "endpoints": endpoints,
-        "health": _health_to_dict(health),
-    }
+        return {**result, "success": False, "error": f"Post-deploy health checks failed:\n{health.summary()}"}
+    return {**result, "success": True}
+
+
+def _check_version(project_path: Path, tf_dir: Path, proposal, env: str) -> dict:
+    """Which image is running, and an error unless it is the one just deployed.
+
+    ECS goes back to the previous version by itself, so Terraform can finish well
+    with the new one discarded. ``replaced`` says that AWS confirmed it.
+    """
+    try:
+        wanted = json.loads(_read(tf_dir / "terraform.tfvars.json") or "{}").get("container_image")
+    except json.JSONDecodeError:
+        wanted = None
+    if not wanted:
+        return {}  # nothing was built: a static site
+
+    name = f"{project_slug(project_path)}-{env}"
+    try:
+        image = running.running_version(name, getattr(proposal, "region", None) or "us-east-1")
+    except Exception as exc:  # noqa: BLE001 — not knowing is not a success
+        return {"running_image": None, "replaced": False,
+                "error": f"Could not check which version is running in '{env}': {_redact_secrets(str(exc))}"}
+    if image == wanted:
+        return {"running_image": image}
+    if image:
+        error = f"The new version is not running. The previous version is still running in '{env}': {image}"
+    else:
+        error = f"The new version is not running, and '{env}' has no previous version to go back to."
+    return {"running_image": image, "replaced": True, "error": f"{error}\nIts logs are in CloudWatch: /ecs/{name}"}
+
+
+def _publish_site(project_path: Path, outputs: str, proposal) -> None:
+    """Uploads the files of a static site; does nothing for a server."""
+    try:
+        values = {name: output.get("value") for name, output in json.loads(outputs).items()}
+    except (json.JSONDecodeError, AttributeError):
+        return
+    if not values.get("s3_bucket"):
+        return
+    uploaded = site.publish(project_path, values["s3_bucket"], values.get("distribution_id"),
+                            getattr(proposal, "region", None) or "us-east-1")
+    _emitter_var.get()({"type": "message", "role": "assistant", "content": f"{uploaded} files of the site uploaded."})
 
 
 async def _terraform_plan_env(project_path: Path, proposal, env: str) -> dict:
@@ -580,7 +658,7 @@ async def _terraform_plan_env(project_path: Path, proposal, env: str) -> dict:
         "role": "assistant",
         "content": f"Calculating changes for '{env}' with terraform plan...",
     })
-    plan = await _terraform.plan_streaming(tf_dir, on_line=_fwd)
+    plan = await _terraform.plan_streaming(tf_dir, vars=_image_for_preview(tf_dir), on_line=_fwd)
     if not plan.ok:
         err = _extract_tf_error(plan.stderr or plan.stdout)
         return {"success": False, "error": err, "credential_error": _is_credential_error(err)}
@@ -591,6 +669,14 @@ async def _terraform_plan_env(project_path: Path, proposal, env: str) -> dict:
     return {"success": True, "summary": summary, "terraform_dir": str(tf_dir)}
 
 
+def _image_for_preview(tf_dir: Path) -> dict[str, str] | None:
+    """A plan builds nothing, so before the first deployment it shows a stand-in image."""
+    built = "container_image" in _read(tf_dir / "terraform.tfvars.json")
+    if built or 'variable "container_image"' not in _read(tf_dir / "main.tf"):
+        return None
+    return {"container_image": f"not-built-yet@sha256:{'0' * 64}"}
+
+
 def _sanitize_branch(branch: str) -> str:
     """Convierte 'feature/user-auth' → 'userauth' (válido para Terraform workspace)."""
     sanitized = re.sub(r"[^a-zA-Z0-9]", "", branch.split("/")[-1])
@@ -599,11 +685,10 @@ def _sanitize_branch(branch: str) -> str:
 
 def _extract_endpoints(terraform_output: str) -> list[str]:
     """Extrae URLs del output JSON de terraform output."""
-    import json
     try:
         data = json.loads(terraform_output)
         urls = []
-        for key in ("app_url", "endpoint", "url", "dns_name"):
+        for key in ("app_url", "site_url", "endpoint", "url", "dns_name"):
             if key in data:
                 urls.append(data[key].get("value", ""))
         return [u for u in urls if u]
@@ -648,6 +733,7 @@ async def _run_health_checks(endpoints: list[str], analysis, env: str):
         endpoints,
         analysis=analysis,
         timeout_s=_health_timeout_for_env(env),
+        accept=lambda status: status < 500,  # as the balancer: an API may have nothing at "/"
     )
 
     if report.any_probed:
