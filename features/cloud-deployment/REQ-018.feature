@@ -1,4 +1,3 @@
-@change:fase-2-desplegar-lo-propuesto
 Feature: Se crea lo que se propone
 
   @REQ-018

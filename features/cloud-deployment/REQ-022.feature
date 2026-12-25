@@ -1,4 +1,3 @@
-@change:fase-2-desplegar-lo-propuesto
 Feature: La base de datos queda conectada y protegida
 
   @REQ-022

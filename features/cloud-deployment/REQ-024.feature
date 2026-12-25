@@ -1,4 +1,3 @@
-@change:fase-2-desplegar-lo-propuesto
 Feature: Una versión que falla no se queda
 
   @REQ-024

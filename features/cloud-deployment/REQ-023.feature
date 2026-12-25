@@ -1,4 +1,3 @@
-@change:fase-2-desplegar-lo-propuesto
 Feature: Los registros se conservan
 
   @REQ-023

@@ -1,4 +1,3 @@
-@change:fase-2-desplegar-lo-propuesto
 Feature: El coste es el de lo propuesto
 
   @REQ-019
