@@ -1,0 +1,225 @@
+{% if has_service("database") %}
+# ── Database: Aurora Serverless v2 ───────────────────────────────────────────
+# The password is generated straight into Secrets Manager. Terraform reads it
+# back to create the database, and never writes it to its plan or its state.
+ephemeral "random_password" "db" {
+  length  = 32
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "db_password" {
+  name_prefix             = "${var.project_name}/${var.environment}/db-password-"
+  recovery_window_in_days = {{ 30 if environment == "prod" else 0 }}
+}
+
+resource "aws_secretsmanager_secret_version" "db_password" {
+  secret_id                = aws_secretsmanager_secret.db_password.id
+  secret_string_wo         = ephemeral.random_password.db.result
+  secret_string_wo_version = 1
+}
+
+ephemeral "aws_secretsmanager_secret_version" "db_password" {
+  secret_id = aws_secretsmanager_secret_version.db_password.secret_id
+}
+
+resource "aws_secretsmanager_secret" "db_url" {
+  name_prefix             = "${var.project_name}/${var.environment}/db-url-"
+  recovery_window_in_days = {{ 30 if environment == "prod" else 0 }}
+}
+
+resource "aws_secretsmanager_secret_version" "db_url" {
+  secret_id                = aws_secretsmanager_secret.db_url.id
+  secret_string_wo         = "postgresql://${aws_rds_cluster.main.master_username}:${ephemeral.aws_secretsmanager_secret_version.db_password.secret_string}@${aws_rds_cluster.main.endpoint}:5432/${aws_rds_cluster.main.database_name}"
+  secret_string_wo_version = 1
+}
+
+resource "aws_iam_role_policy" "read_secrets" {
+  name = "read-db-secrets"
+  role = aws_iam_role.ecs_execution.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [aws_secretsmanager_secret.db_password.arn, aws_secretsmanager_secret.db_url.arn]
+    }]
+  })
+}
+
+resource "aws_security_group" "db" {
+  name        = "${var.project_name}-${var.environment}-db"
+  description = "Database: only from the application"
+  vpc_id      = {{ vpc_id }}
+  ingress {
+    description     = "Application"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [aws_security_group.app.id]
+  }
+}
+
+resource "aws_db_subnet_group" "main" {
+  name       = "${var.project_name}-${var.environment}"
+  subnet_ids = {{ private_subnets }}
+}
+
+# Each environment that is created again needs another name for its final copy.
+resource "random_id" "final_snapshot" { byte_length = 4 }
+
+resource "aws_rds_cluster" "main" {
+  cluster_identifier         = "${var.project_name}-${var.environment}"
+  engine                     = "aurora-postgresql"
+  engine_mode                = "provisioned"
+  engine_version             = "15"
+  database_name              = "app"
+  master_username            = "app"
+  master_password_wo         = ephemeral.aws_secretsmanager_secret_version.db_password.secret_string
+  master_password_wo_version = 1
+  storage_encrypted          = true
+  db_subnet_group_name       = aws_db_subnet_group.main.name
+  vpc_security_group_ids     = [aws_security_group.db.id]
+  deletion_protection        = var.deletion_protection
+  skip_final_snapshot        = var.environment != "prod"
+  final_snapshot_identifier  = "${var.project_name}-${var.environment}-final-${random_id.final_snapshot.hex}"
+
+  serverlessv2_scaling_configuration {
+    min_capacity = 0.5
+    max_capacity = {{ db_max if environment == "prod" else 4 }}
+  }
+}
+
+resource "aws_rds_cluster_instance" "main" {
+  count              = {{ db_instances if environment == "prod" else 1 }}
+  cluster_identifier = aws_rds_cluster.main.id
+  instance_class     = "db.serverless"
+  engine             = aws_rds_cluster.main.engine
+  engine_version     = aws_rds_cluster.main.engine_version
+}
+
+output "db_endpoint" {
+  value       = aws_rds_cluster.main.endpoint
+  sensitive   = true
+  description = "Database endpoint (private)"
+}
+{% endif %}
+
+{% if has_service("cache") %}
+# ── Cache: Redis ─────────────────────────────────────────────────────────────
+resource "aws_security_group" "cache" {
+  name        = "${var.project_name}-${var.environment}-cache"
+  description = "Cache: only from the application"
+  vpc_id      = {{ vpc_id }}
+  ingress {
+    description     = "Application"
+    from_port       = 6379
+    to_port         = 6379
+    protocol        = "tcp"
+    security_groups = [aws_security_group.app.id]
+  }
+}
+
+resource "aws_elasticache_subnet_group" "main" {
+  name       = "${var.project_name}-${var.environment}"
+  subnet_ids = {{ private_subnets }}
+}
+
+{% if resource_for("cache") == "aws_elasticache_replication_group" %}
+resource "aws_elasticache_replication_group" "main" {
+  replication_group_id       = "${var.project_name}-${var.environment}"
+  description                = "Redis for ${var.project_name} ${var.environment}"
+  engine                     = "redis"
+  node_type                  = "{{ "cache.r7g.large" if environment == "prod" else "cache.t4g.micro" }}"
+  num_cache_clusters         = {{ 2 if environment == "prod" else 1 }}
+  automatic_failover_enabled = {{ "true" if environment == "prod" else "false" }}
+  subnet_group_name          = aws_elasticache_subnet_group.main.name
+  security_group_ids         = [aws_security_group.cache.id]
+  at_rest_encryption_enabled = true
+  transit_encryption_enabled = true
+}
+
+locals { redis_url = "rediss://${aws_elasticache_replication_group.main.primary_endpoint_address}:6379" }
+{% else %}
+resource "aws_elasticache_cluster" "main" {
+  cluster_id           = "${var.project_name}-${var.environment}"
+  engine               = "redis"
+  node_type            = "cache.t4g.micro"
+  num_cache_nodes      = 1
+  parameter_group_name = "default.redis7"
+  subnet_group_name    = aws_elasticache_subnet_group.main.name
+  security_group_ids   = [aws_security_group.cache.id]
+}
+
+locals { redis_url = "redis://${aws_elasticache_cluster.main.cache_nodes[0].address}:6379" }
+{% endif %}
+{% endif %}
+
+{% if has_service("queue") %}
+# ── Queue: SQS ───────────────────────────────────────────────────────────────
+resource "aws_sqs_queue" "failed" {
+  name                      = "${var.project_name}-${var.environment}-failed"
+  message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
+}
+
+resource "aws_sqs_queue" "main" {
+  name                    = "${var.project_name}-${var.environment}"
+  sqs_managed_sse_enabled = true
+  redrive_policy          = jsonencode({ deadLetterTargetArn = aws_sqs_queue.failed.arn, maxReceiveCount = 5 })
+}
+
+resource "aws_iam_role_policy" "use_queue" {
+  name = "use-queue"
+  role = aws_iam_role.app.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
+      Resource = [aws_sqs_queue.main.arn]
+    }]
+  })
+}
+{% endif %}
+
+{% if has_service("security") %}
+# ── Web application firewall ─────────────────────────────────────────────────
+resource "aws_wafv2_web_acl" "main" {
+  name  = "${var.project_name}-${var.environment}"
+  scope = "REGIONAL"
+
+  default_action {
+    allow {}
+  }
+
+  rule {
+    name     = "AWSManagedRulesCommonRuleSet"
+    priority = 1
+    override_action {
+      none {}
+    }
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesCommonRuleSet"
+        vendor_name = "AWS"
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "CommonRuleSet"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "${var.project_name}-${var.environment}-waf"
+    sampled_requests_enabled   = true
+  }
+}
+
+resource "aws_wafv2_web_acl_association" "main" {
+  resource_arn = aws_lb.main.arn
+  web_acl_arn  = aws_wafv2_web_acl.main.arn
+}
+{% endif %}

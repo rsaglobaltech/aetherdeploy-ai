@@ -57,6 +57,7 @@ from .nodes import (
     discovery_node,
     execution_node,
     credentials_node,
+    deployable_node,
     enforced_policy_node,
     generation_node,
     migration_node,
@@ -85,6 +86,11 @@ def _route_after_discovery(state: AetherState) -> Literal["analysis", "__end__"]
     return "analysis"
 
 
+def _route_after_deployable(state: AetherState) -> Literal["proposal", "__end__"]:
+    """Propose nothing for a project that a real environment could not run."""
+    return "__end__" if state.get("current_step") == "not_deployable_error" else "proposal"
+
+
 def _route_after_proposal(state: AetherState) -> Literal["confirmation", "__end__"]:
     if state.get("requested_action") == "init":
         return "__end__"
@@ -98,6 +104,11 @@ def _route_after_confirmation(state: AetherState) -> Literal["credentials", "pro
     if step == "needs_revision":
         return "proposal"
     return "__end__"
+
+
+def _route_after_generation(state: AetherState) -> Literal["secrets", "__end__"]:
+    """Stop when the template cannot create what was approved."""
+    return "__end__" if state.get("current_step") == "generation_error" else "secrets"
 
 
 def _route_after_policy(state: AetherState) -> Literal["cost", "execution", "__end__"]:
@@ -185,7 +196,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     """Construye y compila el grafo LangGraph de AetherDeploy.
 
     El flujo es:
-      request → discovery → analysis → proposal → [HIL interrupt] → confirmation
+      request → discovery → analysis → deployable → proposal → [HIL interrupt] → confirmation
         → credentials → generation → secrets → policy → cost → preflight → build
           → execution → migration
             → (si env=feature y éxito) → [HIL interrupt] → promotion
@@ -209,6 +220,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_node("credentials", traced_node(credentials_node))
     builder.add_node("discovery", traced_node(discovery_node))
     builder.add_node("analysis", traced_node(analysis_node))
+    builder.add_node("deployable", traced_node(deployable_node))
     builder.add_node("proposal", traced_node(proposal_node))
     builder.add_node("confirmation", traced_node(confirmation_node))
     builder.add_node("generation", traced_node(generation_node))
@@ -239,7 +251,12 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
         _route_after_discovery,
         {"analysis": "analysis", "__end__": END},
     )
-    builder.add_edge("analysis", "proposal")
+    builder.add_edge("analysis", "deployable")
+    builder.add_conditional_edges(
+        "deployable",
+        _route_after_deployable,
+        {"proposal": "proposal", "__end__": END},
+    )
     builder.add_conditional_edges(
         "proposal",
         _route_after_proposal,
@@ -252,7 +269,11 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
         {"credentials": "credentials", "proposal": "proposal", "__end__": END},
     )
 
-    builder.add_edge("generation", "secrets")
+    builder.add_conditional_edges(
+        "generation",
+        _route_after_generation,
+        {"secrets": "secrets", "__end__": END},
+    )
     builder.add_edge("secrets", "policy")
     builder.add_conditional_edges(
         "policy",

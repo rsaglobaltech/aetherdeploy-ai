@@ -10,8 +10,8 @@ Pass 1 — Deterministic baseline
 Pass 2 — AI cost optimization + review (single LLM call)
     ``_enrich_with_llm()`` sends the baseline proposal to the LLM together
     with the full ``SERVICE_ALTERNATIVES`` catalog.  The LLM:
-      a) Replaces each service with the cheapest valid alternative
-         (constrained by ``requires`` / ``excludes`` rules in the catalog).
+      a) Suggests cheaper alternatives of the catalog. Only the ones the
+         template can create are applied, with the cost of the catalog.
       b) Returns security notes, scalability notes, and a rationale.
 
     ``_apply_service_overrides()`` patches the proposal in-place and
@@ -24,13 +24,15 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 
 from ...config import get_config
 from ...llm.base import LLMBackendFactory
 from ...models import ArchitectureProposal, Decision, ServiceRecommendation
 from ...observability import log_event
 from ...providers import get_provider
-from ...providers.aws.services import SERVICE_ALTERNATIVES
+from ...providers.aws.services import SERVICE_ALTERNATIVES, cost_range
+from ...terraform.generator import TerraformGenerator, missing_services
 from ..prompts import (
     ARCHITECTURE_REVIEW_SYSTEM,
     COST_OPTIMIZE_SYSTEM,
@@ -337,7 +339,8 @@ async def _enrich_with_llm(
     if use_cost_optimize:
         overrides = data.get("service_overrides") or []
         if isinstance(overrides, list) and overrides:
-            changes = _apply_service_overrides(proposal, overrides)
+            refused: list[str] = []
+            changes = _apply_service_overrides(proposal, overrides, refused)
             if changes:
                 _recalculate_total_cost(proposal)
                 optimization_summary = (
@@ -349,18 +352,24 @@ async def _enrich_with_llm(
                     changes=changes,
                     new_total=proposal.total_estimated_cost,
                 )
+            if refused:
+                optimization_summary = "\n".join(filter(None, [optimization_summary, *refused]))
 
     # ------------------------------------------------------------------
     # Apply security / scalability notes (both paths)
     # ------------------------------------------------------------------
     for note in data.get("security_notes", [])[:3]:
-        if isinstance(note, str) and note.strip() and note not in proposal.security_notes:
+        note = _without_figures(note) if isinstance(note, str) else ""
+        if note and note not in proposal.security_notes:
             proposal.security_notes.append(note)
     for note in data.get("scalability_notes", [])[:3]:
-        if isinstance(note, str) and note.strip() and note not in proposal.scalability_notes:
+        note = _without_figures(note) if isinstance(note, str) else ""
+        if note and note not in proposal.scalability_notes:
             proposal.scalability_notes.append(note)
 
     rationale = data.get("rationale")
+    if isinstance(rationale, str):
+        rationale = _without_figures(rationale)
     log_event(
         "llm.enrichment.success",
         backend=config.llm_backend,
@@ -383,78 +392,56 @@ async def _enrich_with_llm(
 # ---------------------------------------------------------------------------
 
 def _apply_service_overrides(
-    proposal: ArchitectureProposal, overrides: list[dict]
+    proposal: ArchitectureProposal, overrides: list[dict], refused: list[str]
 ) -> list[str]:
-    """Patches proposal.services in-place with LLM-selected alternatives.
+    """Applies the alternatives the LLM chose, and returns what changed.
 
-    For each override the LLM emitted:
-    - Finds the ``ServiceRecommendation`` whose ``purpose`` matches.
-    - Replaces ``service_name``, ``terraform_resource``, ``justification``,
-      and ``estimated_monthly_cost``.
-    - Records a human-readable change description for the summary.
-
-    The LLM may only override services whose purpose exists in the proposal;
-    unrecognised purposes are silently ignored to prevent hallucination
-    from adding phantom services.
-
-    Parameters
-    ----------
-    proposal:
-        The proposal to patch (modified in-place).
-    overrides:
-        List of dicts as returned by the LLM (see ``COST_OPTIMIZE_SYSTEM``).
-
-    Returns
-    -------
-    List of human-readable change descriptions, empty if nothing changed.
+    The LLM only names a purpose and a service. Resource, justification and cost
+    come from the catalog, and the template of this profile must create it.
+    Whatever does not fit leaves the proposal as it was, with a reason in
+    ``refused`` for the person.
     """
-    # Index proposal services by purpose for O(1) lookup.
-    by_purpose: dict[str, ServiceRecommendation] = {
-        svc.purpose: svc for svc in proposal.services
-    }
-
+    by_purpose = {service.purpose: service for service in proposal.services}
     changes: list[str] = []
     for override in overrides:
-        purpose = override.get("purpose", "").strip()
-        new_service = override.get("service", "").strip()
-        new_resource = override.get("resource", "").strip()
-        new_justification = override.get("justification", "").strip()
-        new_cost = override.get("cost_range", "").strip()
-        saving = override.get("saving_vs_default", "").strip()
-
-        if not purpose or not new_service:
+        if not isinstance(override, dict):
+            continue
+        name = str(override.get("service") or "").strip()
+        current = by_purpose.get(str(override.get("purpose") or "").strip())
+        if not name or current is None or current.service_name == name:
             continue
 
-        svc = by_purpose.get(purpose)
-        if svc is None:
-            # LLM referenced a purpose not in the proposal — ignore.
-            log_event(
-                "llm.cost_optimize.unknown_purpose",
-                level="WARNING",
-                purpose=purpose,
-                new_service=new_service,
-            )
+        option = next((o for o in SERVICE_ALTERNATIVES.get(current.purpose, []) if o["service"] == name), None)
+        candidate = option and replace(
+            current,
+            service_name=name,
+            terraform_resource=option["resource"],
+            justification=option["justification"],
+            estimated_monthly_cost=cost_range(option),
+        )
+        if not candidate or not _can_create(proposal, candidate):
+            refused.append(f"{name} was suggested for {current.purpose}, but AetherDeploy cannot create it here. "
+                           f"{current.service_name} stays.")
+            log_event("llm.cost_optimize.refused", level="WARNING", purpose=current.purpose, service=name)
             continue
+        if candidate.terraform_resource == current.terraform_resource:
+            continue  # another name for the same infrastructure
 
-        if svc.service_name == new_service:
-            # No change — LLM confirmed the matrix default is already optimal.
-            continue
-
-        old_service = svc.service_name
-        svc.service_name = new_service
-        if new_resource:
-            svc.terraform_resource = new_resource
-        if new_justification:
-            svc.justification = new_justification
-        if new_cost:
-            svc.estimated_monthly_cost = new_cost
-
-        change = f"{old_service} → {new_service}"
-        if saving:
-            change += f" ({saving})"
-        changes.append(change)
-
+        changes.append(f"{current.service_name} → {name} ({candidate.estimated_monthly_cost}/month)")
+        proposal.services[proposal.services.index(current)] = by_purpose[current.purpose] = candidate
     return changes
+
+
+def _can_create(proposal: ArchitectureProposal, candidate: ServiceRecommendation) -> bool:
+    """Whether the template of this profile creates the proposal with that service."""
+    trial = replace(proposal, services=[
+        candidate if service.purpose == candidate.purpose else service for service in proposal.services])
+    return not missing_services(trial, TerraformGenerator().generate(trial, "check", "prod")["main.tf"])
+
+
+def _without_figures(text: str) -> str:
+    """The prose of the LLM without the sentences that give a price."""
+    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if not re.search(r"[$€]\s?\d|\d\s?(?:[$€]|USD|EUR)", s))
 
 
 def _recalculate_total_cost(proposal: ArchitectureProposal) -> None:
@@ -475,6 +462,8 @@ def _recalculate_total_cost(proposal: ArchitectureProposal) -> None:
             high_total += int(m.group(2))
 
     proposal.total_estimated_cost = f"~${low_total}-{high_total}/month"
+    if proposal.metadata:
+        proposal.metadata.cost_low_usd, proposal.metadata.cost_high_usd = low_total, high_total
 
 
 # ---------------------------------------------------------------------------

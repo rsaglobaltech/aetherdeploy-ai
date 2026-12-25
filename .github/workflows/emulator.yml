@@ -1,4 +1,4 @@
-# REQ-012 to REQ-016: the local environment works, and every AWS template
+# REQ-012 to REQ-016, REQ-020 and REQ-022: the local environment works, and every AWS template
 # applies in AWS Emulator, Amazon's local emulator. No AWS account and no secret.
 #
 # Amazon publishes the emulator several times a day and offers no fixed version,
@@ -25,6 +25,10 @@ jobs:
           - { name: standard, tests: "tests/emulator/test_req_016_templates.py -k standard" }
           - { name: large, tests: "tests/emulator/test_req_016_templates.py -k large" }
           - { name: broken-template, tests: "tests/emulator/test_req_016_templates.py -k broken" }
+          - { name: prod-small, tests: "tests/emulator/test_req_022_prod.py -k small" }
+          - { name: prod-standard, tests: "tests/emulator/test_req_022_prod.py -k standard" }
+          - { name: prod-enterprise, tests: "tests/emulator/test_req_022_prod.py -k enterprise" }
+          - { name: static-site, tests: "tests/emulator/test_req_022_prod.py -k site" }
           - { name: local-deploy, tests: "tests/emulator/test_local_deploy.py" }
     name: emulator (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -43,3 +47,17 @@ jobs:
       - run: pytest -v -s ${{ matrix.tests }}
         env:
           AETHER_EMULATOR_TESTS: '1'
+
+  # REQ-021: Checkov blocks none of the templates.
+  policy:
+    name: policy (checkov)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e ".[dev]"
+      - run: pipx install checkov
+      - run: pytest -v -rs tests/cloud/test_req_021_https.py

@@ -1,0 +1,55 @@
+terraform {
+  # 1.11 brings the write-only arguments that keep the database password out of the state.
+  required_version = ">= 1.11"
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "~> 5.100" }
+    random = { source = "hashicorp/random", version = "~> 3.7" }
+  }
+  {% if backend %}
+  backend "s3" {
+    bucket         = "{{ backend.bucket }}"
+    key            = "{{ backend.key }}"
+    region         = "{{ backend.region }}"
+    encrypt        = true
+    dynamodb_table = "{{ backend.dynamodb_table }}"
+  }
+  {% endif %}
+}
+
+provider "aws" {
+  region = var.aws_region
+  default_tags { tags = { Project = var.project_name, Environment = var.environment } }
+}
+
+variable "aws_region" { default = "{{ proposal.region }}" }
+variable "project_name" { default = "{{ project_name }}" }
+variable "environment" { default = "{{ environment }}" }
+
+variable "container_port" {
+  type    = number
+  default = {{ app.port }}
+}
+
+variable "container_image" {
+  type    = string
+  default = "{{ project_name if environment == "local" else "" }}"
+  {% if environment != "local" %}
+  # A tag can move to another image; a digest cannot.
+  validation {
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.container_image))
+    error_message = "container_image must be the image that was just built, by digest: <repository>@sha256:<digest>."
+  }
+  {% endif %}
+}
+
+# 'aetherdeploy destroy' turns it off, only after a person confirms the environment.
+variable "deletion_protection" {
+  type    = bool
+  default = {{ "true" if environment == "prod" else "false" }}
+}
+
+data "aws_availability_zones" "available" {
+  state = "available"
+  # CloudFront cannot reach a private balancer in these zones.
+  exclude_zone_ids = ["use1-az3", "usw1-az2", "apne1-az3", "cac1-az3"]
+}

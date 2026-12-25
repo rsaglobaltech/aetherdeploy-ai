@@ -6,7 +6,9 @@ channel can reach Terraform without them.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
+from ...analyzers.deployable import why_not_deployable
 from ...environments import (
     REAL_ENVIRONMENTS,
     InvalidTargetError,
@@ -50,6 +52,18 @@ async def request_node(state: AetherState) -> dict:
     except InvalidTargetError as exc:
         return _stop(state, "request_rejected", str(exc))
     return {"current_step": "request_accepted"}
+
+
+async def deployable_node(state: AetherState) -> dict:
+    """Stops before proposing what a real environment could not run."""
+    topology = state.get("application_topology")
+    if topology is None or not _real_environments(state) or _action(state) not in ("deploy", "plan"):
+        return {"current_step": state.get("current_step", "")}
+    deploying = _action(state) == "deploy" and not state.get("dry_run")
+    reason = why_not_deployable(Path(state.get("project_path") or "."), topology, deploying=deploying)
+    if reason:
+        return _stop(state, "not_deployable_error", reason)
+    return {"current_step": "deployable"}
 
 
 async def credentials_node(state: AetherState) -> dict:

@@ -7,6 +7,7 @@ render it or gate further commands on it.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -19,6 +20,8 @@ from .config import get_config
 from .terraform.runner import TerraformRunner
 
 Status = Literal["ok", "warn", "fail", "skip"]
+
+_MIN_TERRAFORM = (1, 11)
 
 
 @dataclass
@@ -49,8 +52,9 @@ def _check_terraform() -> CheckResult:
             name="Terraform CLI",
             status="fail",
             detail=f"binary '{runner._bin}' not found or not executable",
-            hint="install Terraform >= 1.5 or set AETHER_TERRAFORM_BINARY",
+            hint="install Terraform >= 1.11 or set AETHER_TERRAFORM_BINARY",
         )
+    output = ""
     try:
         out = subprocess.run(
             [runner._bin, "version", "-json"],
@@ -58,10 +62,19 @@ def _check_terraform() -> CheckResult:
             timeout=5,
             text=True,
         )
-        version_line = out.stdout.splitlines()[0] if out.stdout else "unknown"
-    except (subprocess.TimeoutExpired, OSError):
-        version_line = "unknown"
-    return CheckResult(name="Terraform CLI", status="ok", detail=version_line)
+        output = out.stdout
+        version = str(json.loads(output)["terraform_version"])
+        supported = tuple(int(n) for n in version.split("-")[0].split(".")[:2]) >= _MIN_TERRAFORM
+    except (subprocess.TimeoutExpired, OSError, ValueError, KeyError, TypeError):
+        return CheckResult(name="Terraform CLI", status="ok", detail=(output.splitlines() or ["unknown"])[0])
+    if not supported:
+        return CheckResult(
+            name="Terraform CLI",
+            status="fail",
+            detail=f"version {version} is too old",
+            hint="install Terraform >= 1.11: older versions cannot keep the database password out of the state",
+        )
+    return CheckResult(name="Terraform CLI", status="ok", detail=version)
 
 
 def _check_docker() -> CheckResult:

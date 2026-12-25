@@ -6,6 +6,13 @@ Map requirements to scenarios, domain model elements, implementation artifacts, 
 | Requirement | Scenario ID | Feature file | Use Case | Command/Query | Aggregate | Event | Technical artifact | Test artifact | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | REQ-001 | SCN-001 | `features/adoption/baseline.feature` | UC-001 Preserve existing behaviour | - | - | - | - | TBD | Draft |
+| REQ-018 | - | `features/cloud-deployment/REQ-018.feature` | UC-011 Aprobar una propuesta | - | - | - | - | tests/cloud/test_req_018_proposal.py | Implemented |
+| REQ-019 | - | `features/cloud-deployment/REQ-019.feature` | UC-011 Aprobar una propuesta | - | - | - | - | tests/cloud/test_req_019_cost.py | Implemented |
+| REQ-020 | - | `features/cloud-deployment/REQ-020.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_020_publish.py, tests/emulator/test_req_022_prod.py | Implemented |
+| REQ-021 | - | `features/cloud-deployment/REQ-021.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_021_https.py | Implemented |
+| REQ-022 | - | `features/cloud-deployment/REQ-022.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_022_database.py, tests/cloud/test_req_022_doctor.py, tests/emulator/test_req_022_prod.py | Implemented |
+| REQ-023 | - | `features/cloud-deployment/REQ-023.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_023_logs.py | Implemented |
+| REQ-024 | - | `features/cloud-deployment/REQ-024.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_024_rollback.py | Implemented |
 | REQ-002 | - | `features/deploy-safety/REQ-002.feature` | UC-002 Destruir un entorno | - | - | - | `src/aetherdeploy/agent/state.py` | tests/safety/test_req_002_destroy.py | Implemented |
 | REQ-003 | - | `features/deploy-safety/REQ-003.feature` | UC-003 Pedir una acción en lenguaje natural | - | - | - | - | tests/safety/test_req_003_unclear_phrases.py | Implemented |
 | REQ-004 | - | `features/deploy-safety/REQ-004.feature` | UC-004 Elegir el entorno | - | - | - | - | tests/safety/test_req_004_environment.py | Implemented |

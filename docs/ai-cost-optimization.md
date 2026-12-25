@@ -1,8 +1,9 @@
 # AI Cost Optimization in AetherDeploy
 
 AetherDeploy uses a two-pass system to select cloud services: a deterministic
-baseline that runs instantly, followed by an AI pass that replaces each service
-with the cheapest valid alternative.
+baseline that runs instantly, followed by an AI pass that may suggest cheaper
+alternatives. Only what a template can create is applied, and costs always come
+from the catalog.
 
 ---
 
@@ -87,8 +88,8 @@ Defined in `src/aetherdeploy/providers/aws/services.py`.
 SERVICE_ALTERNATIVES: dict[str, list[ServiceOption]] = {
     "<purpose>": [
         {
-            "service":       str,   # Display name, e.g. "Lambda + API Gateway"
-            "resource":      str,   # Terraform resource, e.g. "aws_lambda_function"
+            "service":       str,   # Display name, e.g. "ECS Fargate"
+            "resource":      str,   # Terraform resource, e.g. "aws_ecs_cluster"
             "justification": str,   # Why this option is best (shown to user)
             "cost_low":      int,   # Min USD/month
             "cost_high":     int,   # Max USD/month (used for ranking)
@@ -103,29 +104,16 @@ SERVICE_ALTERNATIVES: dict[str, list[ServiceOption]] = {
 
 ### Current purposes and options
 
-| Purpose | Cheapest | Most expensive |
-|---------|----------|----------------|
-| `compute` | Lambda + API Gateway ($0-50) | EKS Fargate ($150-500) |
-| `database` | DynamoDB On-Demand ($0-25) | RDS Aurora Serverless v2 ($25-200) |
-| `cache` | ElastiCache Serverless ($0-60) | ElastiCache t4g.micro ($12-80) |
-| `networking` | API Gateway HTTP API ($0-15) | VPC + ALB ($16-40) |
-| `storage` | S3 Standard ($0-20) | S3 Standard ($0-20) |
-| `queue` | EventBridge ($0-15) | SQS ($0-20) |
-| `security` | WAF + Shield Standard ($20-60) | WAF + Shield Standard ($20-60) |
+| Purpose | Options |
+|---------|---------|
+| `compute` | ECS Fargate ($20-120) |
+| `database` | RDS Aurora Serverless v2 ($45-400) |
+| `cache` | ElastiCache Redis ($12-80), ElastiCache Redis (replicated) ($12-330) |
+| `networking` | CloudFront + ALB ($16-60) |
+| `queue` | SQS ($0-20) |
+| `security` | WAF + Shield Standard ($20-60) |
 
-### Key constraint examples
-
-**Lambda** (`excludes: ["has-worker", "has-websocket", "fullstack"]`):
-Projects with background workers, WebSocket connections, or full-stack apps
-cannot use Lambda's 15-minute execution limit and stateless model.
-
-**DynamoDB** (`excludes: ["has-relational-schema"]`):
-Projects that use SQL JOIN queries, foreign keys, or ORM migrations with
-relational schemas cannot be served by DynamoDB without application rewrites.
-
-**EKS Fargate** (`requires: ["multi-service", "has-service-discovery"]`):
-Kubernetes is only proposed when the project already relies on service
-discovery primitives — otherwise ECS Fargate is simpler and cheaper.
+A service without a template cannot be offered; `tests/cloud/test_req_018_proposal.py` checks it.
 
 ---
 
@@ -145,12 +133,9 @@ Output schema:
 {
   "service_overrides": [
     {
-      "purpose": "compute",
-      "service": "Lambda + API Gateway",
-      "resource": "aws_lambda_function",
-      "justification": "Low traffic API; Lambda saves ~$70/month vs ECS",
-      "cost_range": "~$0-50",
-      "saving_vs_default": "saves ~$70/month vs ECS Fargate"
+      "purpose": "cache",
+      "service": "ElastiCache Redis (replicated)",
+      "justification": "Sessions must survive the failure of a node"
     }
   ],
   "rationale": "...",
@@ -176,20 +161,18 @@ notes but does not change service selection.
 
 ```
 For each override emitted by the LLM:
-  1. Look up the ServiceRecommendation with matching purpose.
-  2. If purpose not found → log warning, skip (prevents phantom services).
-  3. If service name unchanged → skip (LLM confirmed matrix was optimal).
-  4. Patch in-place:
-       service_name          ← override.service
-       terraform_resource    ← override.resource
-       justification         ← override.justification
-       estimated_monthly_cost ← override.cost_range
-  5. Record change for the optimization summary shown in the chat.
+  1. Look up the proposed service with that purpose; without one, skip it.
+  2. Look up the service in the catalog of that purpose.
+  3. Generate the Terraform of this profile with it. If the catalog lacks it or
+     the template does not create it, keep the original and tell the person why.
+  4. Take resource, justification and cost from the catalog, never from the LLM.
 
 After all overrides:
   _recalculate_total_cost() sums low/high bounds and updates
   proposal.total_estimated_cost.
 ```
+
+Sentences of the rationale and the notes that contain a price are removed.
 
 ---
 
@@ -211,9 +194,8 @@ After all overrides:
    Keep the list **sorted cheapest-first** (`cost_high` ascending) so the
    LLM's natural fallback is always the cheapest valid option.
 
-2. **Ensure template support**: the `resource` value must appear in a
-   `compute_resource` check in at least one Jinja2 template, or the
-   Terraform generator will produce an empty compute section.
+2. **Ensure template support**: at least one template must create `resource`,
+   or `tests/cloud/test_req_018_proposal.py` fails.
 
 3. **Test the constraints**: run the project through `aetherdeploy analyze`
    to see which hints are detected, then verify your `requires`/`excludes`

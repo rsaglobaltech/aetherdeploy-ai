@@ -11,7 +11,7 @@ bootstrap (creating an ECR repository, fetching a login token, etc.) lives in
 from __future__ import annotations
 
 import asyncio
-import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +27,7 @@ class BuildResult:
     ok: bool
     image_uri: str | None = None
     tag: str | None = None
+    digest: str | None = None  # what identifies a pushed image; a tag can move
     error: str | None = None
     stdout: str = ""
     stderr: str = ""
@@ -204,4 +205,10 @@ async def push_image(
     )
     if rc != 0:
         return BuildResult(ok=False, error=stderr or stdout or "docker push failed", stdout=stdout, stderr=stderr)
-    return BuildResult(ok=True, image_uri=image_with_tag, stdout=stdout, stderr=stderr)
+    return BuildResult(ok=True, image_uri=image_with_tag, digest=pushed_digest(stdout), stdout=stdout, stderr=stderr)
+
+
+def pushed_digest(output: str) -> str | None:
+    """The digest ``docker push`` prints: ``<tag>: digest: sha256:… size: …``."""
+    match = re.search(r"digest: (sha256:[0-9a-f]{64})", output)
+    return match.group(1) if match else None

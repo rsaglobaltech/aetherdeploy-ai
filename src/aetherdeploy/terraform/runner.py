@@ -214,6 +214,7 @@ class TerraformRunner:
         workdir: Path,
         vars: dict | None = None,
         auto_approve: bool = False,
+        targets: list[str] | None = None,
         on_line: Callable[[str], None] | None = None,
     ) -> TerraformResult:
         args = ["apply", "-no-color"]
@@ -221,6 +222,7 @@ class TerraformRunner:
             args.append("-auto-approve")
         for k, v in (vars or {}).items():
             args += [f"-var={k}={v}"]
+        args += [f"-target={target}" for target in targets or []]
         return await self._run_streaming_async(args, workdir, on_line)
 
     async def destroy_streaming(
