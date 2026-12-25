@@ -168,6 +168,10 @@ def run_checkov(tf_dir: Path, timeout_s: int = 90) -> PolicyReport:
         return report
 
     report.tools_run.append("checkov")
+    if proc.returncode != 0:
+        report.raw_failures.append(f"checkov: exited with code {proc.returncode}")
+    elif not proc.stdout.strip():
+        report.raw_failures.append("checkov: produced no output")
 
     if not proc.stdout.strip():
         return report
@@ -231,6 +235,10 @@ def run_tfsec(tf_dir: Path, timeout_s: int = 60) -> PolicyReport:
         return report
 
     report.tools_run.append("tfsec")
+    if proc.returncode != 0:
+        report.raw_failures.append(f"tfsec: exited with code {proc.returncode}")
+    elif not proc.stdout.strip():
+        report.raw_failures.append("tfsec: produced no output")
 
     if not proc.stdout.strip():
         return report

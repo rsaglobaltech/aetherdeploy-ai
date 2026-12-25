@@ -11,6 +11,7 @@ from .build import build_node
 from .execution import execution_node
 from .migration import migration_node
 from .promotion import promotion_node
+from .guards import credentials_node, enforced_policy_node, request_node
 
 __all__ = [
     "discovery_node",
@@ -26,4 +27,7 @@ __all__ = [
     "execution_node",
     "migration_node",
     "promotion_node",
+    "request_node",
+    "credentials_node",
+    "enforced_policy_node",
 ]

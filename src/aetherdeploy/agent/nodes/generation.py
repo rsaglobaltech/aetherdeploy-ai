@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...config import get_config
+from ...environments import validate_environments
 from ...providers import get_provider
 from ...terraform.generator import TerraformGenerator
 from ...terraform.state_backend import ensure_state_backend
@@ -18,7 +19,7 @@ async def generation_node(state: AetherState) -> dict:
     project_path = state.get("project_path") or "."
     proposal = state.get("architecture_proposal")
     dry_run = state.get("dry_run", False)
-    envs = state.get("target_environments") or ["prod"]
+    envs = validate_environments(state.get("target_environments"))
 
     if proposal is None:
         return {

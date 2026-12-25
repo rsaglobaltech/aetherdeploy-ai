@@ -68,6 +68,9 @@ class AetherState(TypedDict, total=False):
     # Ejecución
     deployment_result: DeploymentResult | None
 
+    # Nombre escrito por la persona para destruir cada entorno (REQ-002)
+    destroy_confirmations: dict[str, str]
+
     # Promoción a producción (segundo HIL, tras entorno feature)
     promoted_to_prod: bool | None          # None = sin respuesta, True/False = decisión del usuario
 

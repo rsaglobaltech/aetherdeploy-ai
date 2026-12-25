@@ -89,7 +89,8 @@ def test_aws_backend_config():
     assert "myapp" in cfg["bucket"]
     assert cfg["encrypt"] is True
 
-def test_aws_microservices_selects_eks():
+def test_aws_microservices_selects_ecs():
+    # REQ-011 SCN-011c: ECS until an EKS template exists.
     provider = AWSProvider()
     analysis = _node_analysis(
         architecture="microservices",
@@ -97,7 +98,7 @@ def test_aws_microservices_selects_eks():
     )
     proposal = provider.recommend_architecture(analysis, ["prod"])
     compute = next(s for s in proposal.services if s.purpose == "compute")
-    assert "EKS" in compute.service_name
+    assert "ECS Fargate" in compute.service_name
 
 
 # ---------------------------------------------------------------------------

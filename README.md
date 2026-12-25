@@ -60,8 +60,8 @@ Two **Human-in-the-Loop** checkpoints (`◉`) ensure you always approve before i
 | | |
 |---|---|
 | **Natural language** | English or Spanish — slash commands optional |
-| **Multi-cloud** | AWS · GCP · Azure |
-| **Three environments** | `local` (Docker Compose) · `feature` (LocalStack) · `prod` (real cloud) |
+| **Cloud** | AWS. GCP and Azure are rejected until their templates work |
+| **Four environments** | `local` (Docker Compose) · `feature` (LocalStack) · `hotfix` and `prod` (real cloud) |
 | **AI cost optimization** | LLM replaces each service with the cheapest valid alternative from a curated catalog |
 | **Stack auto-detection** | Python · Node.js · Go · Java · Dockerfile |
 | **IaC generation** | Terraform templates per cloud tier (nano → enterprise) |
@@ -112,13 +112,13 @@ AETHER_DEFAULT_REGION=us-east-1
 
 ```bash
 # From your project directory
-aetherdeploy deploy "deploy this to prod"
+aetherdeploy deploy "deploy this" --env prod
 
 # Or point to a specific path / environment
 aetherdeploy deploy "ship to feature env on AWS" --project ./my-app --env feature
 
 # Preview what would happen without applying
-aetherdeploy deploy "plan prod deployment" --dry-run
+aetherdeploy deploy "plan prod deployment" --env prod --dry-run
 ```
 
 ---
@@ -161,7 +161,7 @@ You get a chat-like interface with live progress, proposal panels, and credentia
 | `/init` | Analyse the project and generate a proposal — no deployment |
 | `/plan` | Generate Terraform and run `terraform plan` without applying |
 | `/deploy` | Apply the proposal to the selected environment |
-| `/destroy` | Tear down all infrastructure for this project |
+| `/destroy` | Destroy one environment, after you type its name |
 | `/status` | Show the current agent step |
 | `/help` | List available commands |
 
@@ -175,7 +175,23 @@ All commands also work as natural language — the agent understands both.
 |-------------|--------------|
 | `local` | Docker Compose spun up on your machine |
 | `feature` | App + LocalStack in Docker; Terraform applied against `localhost:4566` |
+| `hotfix` | Real cloud infrastructure provisioned with Terraform |
 | `prod` | Real cloud infrastructure provisioned with Terraform |
+
+There is no default environment: AetherDeploy asks when you do not name one.
+
+### Before a real deployment
+
+`hotfix` and `prod` need, in this order: your approval, AWS credentials, secrets, policy, cost, quotas and image checks.
+[Checkov](https://www.checkov.io) must be installed (`pip install checkov`); without a scanner the deployment stops.
+Rule `CKV_AWS_260` (port 80 open to the internet) always blocks, so the templates with a server cannot be deployed
+to `hotfix` or `prod` until they support HTTPS.
+
+### Destroy
+
+```bash
+aetherdeploy destroy --env hotfix   # asks you to type: hotfix
+```
 
 ### Feature → Prod promotion
 
@@ -187,6 +203,8 @@ After a successful `feature` deployment you are asked:
 
 Promote to real production? [y/N]
 ```
+
+Promoting generates the `prod` infrastructure and runs every check above.
 
 A second HIL checkpoint keeps accidental production deployments from happening.
 
@@ -222,25 +240,24 @@ from aetherdeploy import AetherDeploy
 
 agent = AetherDeploy(provider="aws")
 
-# Basic deploy
+# Without on_proposal nothing is applied, except in a dry run
+async def on_proposal(proposal) -> bool:
+    print(f"Estimated cost: {proposal.total_estimated_cost}")
+    return input("Deploy? [y/N] ") == "y"
+
 result = await agent.deploy(
     project="./my-app",
     instruction="deploy to production",
-    environments=["prod"],
-)
-print(result.endpoints)   # ['https://abc123.execute-api.us-east-1.amazonaws.com']
-
-# With Human-in-the-Loop callback
-async def on_proposal(proposal) -> bool:
-    print(f"Estimated cost: {proposal.total_estimated_cost}")
-    return True  # approve automatically
-
-result = await agent.deploy(
-    project="./my-app",
-    instruction="deploy to feature and prod",
-    environments=["feature", "prod"],
+    environments=["prod"],      # required
     on_proposal=on_proposal,
 )
+print(result.endpoints)
+
+# Destroy needs the exact name of the environment, typed by a person
+async def confirm(environment: str) -> str:
+    return input(f"Type {environment} to destroy it: ")
+
+await agent.destroy("./my-app", environment="hotfix", confirm=confirm)
 
 # Analyse only (no deployment)
 analysis = await agent.analyze(project="./my-app")

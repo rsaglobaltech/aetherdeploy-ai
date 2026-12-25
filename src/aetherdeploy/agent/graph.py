@@ -29,6 +29,7 @@ from ..models import (
     ServiceSummary,
 )
 from ..observability import traced_node
+from .checkpoint import AsyncCapableSqliteSaver
 
 # LangGraph 1.x serializa dataclasses en checkpoints con msgpack ext-types.
 # Registrarlas explícitamente evita warnings en stderr y deja el CLI compatible
@@ -55,15 +56,27 @@ from .nodes import (
     cost_node,
     discovery_node,
     execution_node,
+    credentials_node,
+    enforced_policy_node,
     generation_node,
     migration_node,
-    policy_node,
     preflight_node,
     promotion_node,
     proposal_node,
+    request_node,
     secrets_node,
 )
 from .state import AetherState
+
+
+def _route_after_request(state: AetherState) -> Literal["discovery", "__end__"]:
+    """Stop before analysing when the environment or the provider is not valid."""
+    return "__end__" if state.get("current_step") == "request_rejected" else "discovery"
+
+
+def _route_after_credentials(state: AetherState) -> Literal["generation", "__end__"]:
+    """Generate nothing for a real environment without credentials."""
+    return "__end__" if state.get("current_step") == "credentials_error" else "generation"
 
 
 def _route_after_discovery(state: AetherState) -> Literal["analysis", "__end__"]:
@@ -78,17 +91,19 @@ def _route_after_proposal(state: AetherState) -> Literal["confirmation", "__end_
     return "confirmation"
 
 
-def _route_after_confirmation(state: AetherState) -> Literal["generation", "proposal", "__end__"]:
+def _route_after_confirmation(state: AetherState) -> Literal["credentials", "proposal", "__end__"]:
     step = state.get("current_step", "")
     if step == "confirmed":
-        return "generation"
+        return "credentials"
     if step == "needs_revision":
         return "proposal"
     return "__end__"
 
 
-def _route_after_policy(state: AetherState) -> Literal["cost", "__end__"]:
-    """Stop the pipeline when the policy gate blocked the deploy."""
+def _route_after_policy(state: AetherState) -> Literal["cost", "execution", "__end__"]:
+    """Stop when the policy gate blocked the deploy; a plan goes on to Terraform."""
+    if state.get("requested_action") == "plan":
+        return "execution"
     if state.get("current_step") == "policy_error":
         return "__end__"
     return "cost"
@@ -118,7 +133,7 @@ def _route_after_build(state: AetherState) -> Literal["execution", "__end__"]:
 def _route_after_execution(state: AetherState) -> Literal["migration", "__end__"]:
     """After execution, run migrations (when deploy succeeded). Plan/destroy bypass."""
     action = state.get("requested_action")
-    if action in ("plan", "destroy"):
+    if action in ("plan", "destroy") or state.get("dry_run"):
         return "__end__"
     result = state.get("deployment_result")
     if result is None or not result.success:
@@ -137,10 +152,10 @@ def _route_after_migration(state: AetherState) -> Literal["promotion", "__end__"
     return "__end__"
 
 
-def _route_after_promotion(state: AetherState) -> Literal["execution", "__end__"]:
+def _route_after_promotion(state: AetherState) -> Literal["credentials", "__end__"]:
     step = state.get("current_step", "")
     if step == "promote_approved":
-        return "execution"
+        return "credentials"
     return "__end__"
 
 
@@ -151,7 +166,7 @@ def default_checkpoint_path() -> Path:
 
 def make_sqlite_checkpointer(
     path: Path | str | None = None,
-) -> "BaseCheckpointSaver":
+) -> "AsyncCapableSqliteSaver":
     """Return a persistent SQLite-backed checkpoint saver.
 
     Survives across CLI invocations: HIL interrupts can be resumed days later
@@ -162,20 +177,19 @@ def make_sqlite_checkpointer(
     """
     target = Path(path) if path else default_checkpoint_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    from langgraph.checkpoint.sqlite import SqliteSaver
-
     conn = sqlite3.connect(str(target), check_same_thread=False)
-    return SqliteSaver(conn, serde=_SERDE)
+    return AsyncCapableSqliteSaver(conn, serde=_SERDE)
 
 
 def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     """Construye y compila el grafo LangGraph de AetherDeploy.
 
     El flujo es:
-      discovery → analysis → proposal → [HIL interrupt] → confirmation
-        → generation → execution
-          → (si env=feature y éxito) → [HIL interrupt] → promotion
-            → (si aprueba) → execution (prod)
+      request → discovery → analysis → proposal → [HIL interrupt] → confirmation
+        → credentials → generation → secrets → policy → cost → preflight → build
+          → execution → migration
+            → (si env=feature y éxito) → [HIL interrupt] → promotion
+              → (si aprueba) → credentials → … los mismos pasos, con prod
 
     interrupt_before=["confirmation", "promotion"] implementa dos Human-in-the-Loop:
     1. Antes de confirmation: el usuario aprueba la propuesta de arquitectura.
@@ -191,13 +205,15 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     """
     builder = StateGraph(AetherState)
 
+    builder.add_node("request", traced_node(request_node))
+    builder.add_node("credentials", traced_node(credentials_node))
     builder.add_node("discovery", traced_node(discovery_node))
     builder.add_node("analysis", traced_node(analysis_node))
     builder.add_node("proposal", traced_node(proposal_node))
     builder.add_node("confirmation", traced_node(confirmation_node))
     builder.add_node("generation", traced_node(generation_node))
     builder.add_node("secrets", traced_node(secrets_node))
-    builder.add_node("policy", traced_node(policy_node))
+    builder.add_node("policy", traced_node(enforced_policy_node))
     builder.add_node("cost", traced_node(cost_node))
     builder.add_node("preflight", traced_node(preflight_node))
     builder.add_node("build", traced_node(build_node))
@@ -205,7 +221,18 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_node("migration", traced_node(migration_node))
     builder.add_node("promotion", traced_node(promotion_node))
 
-    builder.set_entry_point("discovery")
+    builder.set_entry_point("request")
+
+    builder.add_conditional_edges(
+        "request",
+        _route_after_request,
+        {"discovery": "discovery", "__end__": END},
+    )
+    builder.add_conditional_edges(
+        "credentials",
+        _route_after_credentials,
+        {"generation": "generation", "__end__": END},
+    )
 
     builder.add_conditional_edges(
         "discovery",
@@ -222,7 +249,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_conditional_edges(
         "confirmation",
         _route_after_confirmation,
-        {"generation": "generation", "proposal": "proposal", "__end__": END},
+        {"credentials": "credentials", "proposal": "proposal", "__end__": END},
     )
 
     builder.add_edge("generation", "secrets")
@@ -230,7 +257,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_conditional_edges(
         "policy",
         _route_after_policy,
-        {"cost": "cost", "__end__": END},
+        {"cost": "cost", "execution": "execution", "__end__": END},
     )
     builder.add_conditional_edges(
         "cost",
@@ -262,7 +289,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_conditional_edges(
         "promotion",
         _route_after_promotion,
-        {"execution": "execution", "__end__": END},
+        {"credentials": "credentials", "__end__": END},
     )
 
     if checkpointer is None:

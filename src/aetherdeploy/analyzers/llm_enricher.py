@@ -228,6 +228,7 @@ def _build_context(project_path: Path, static_hints: list[str]) -> str:
 
 
 def _read_snippet(path: Path, filename: str, max_lines: int) -> str:
+    """Returns what a file says about the stack, without any configured value."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -237,19 +238,85 @@ def _read_snippet(path: Path, filename: str, max_lines: int) -> str:
     if filename == "package.json":
         try:
             data = _json.loads(text)
-            all_deps = {
-                **data.get("dependencies", {}),
-                **data.get("devDependencies", {}),
-            }
-            if all_deps:
-                return "dependencies: " + ", ".join(sorted(all_deps.keys())[:80])
+            all_deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
         except Exception:
-            pass
+            return ""
+        return "dependencies: " + ", ".join(sorted(all_deps)[:80]) if all_deps else ""
 
     # For pom.xml extract artifact IDs (more readable than full XML)
     if filename == "pom.xml":
         ids = re.findall(r"<artifactId>([^<]+)</artifactId>", text)
-        if ids:
-            return "artifactIds: " + ", ".join(list(dict.fromkeys(ids))[:60])
+        return "artifactIds: " + ", ".join(list(dict.fromkeys(ids))[:60]) if ids else ""
 
-    return "\n".join(text.splitlines()[:max_lines])
+    lines = text.splitlines()
+    if filename.startswith(".env") or filename.endswith(".properties"):
+        lines = _keys_only(lines)
+    elif filename.endswith((".yml", ".yaml")):
+        lines = _yaml_without_values(lines)
+    elif filename == "Dockerfile":
+        lines = _dockerfile_without_values(lines)
+    else:
+        lines = [_scrub_text(line) for line in lines]
+    return "\n".join(lines[:max_lines])
+
+
+# ---------------------------------------------------------------------------
+# Secrets: names reach the LLM, values never do
+# ---------------------------------------------------------------------------
+
+_HIDDEN = "<hidden>"
+_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][\w.\-\[\]]*)\s*[=:]")
+_YAML_KEY_RE = re.compile(r"""^(\s*(?:-\s+)?)(["']?[\w.\-/]+["']?)\s*:(?:\s+(.*))?$""")
+_YAML_ENV_ITEM_RE = re.compile(r"""^(\s*-\s+)["']?([A-Za-z_]\w*)=""")
+_YAML_PORT_RE = re.compile(r"""^\s*-\s+["']?[\d.:\-]+(?:/(?:tcp|udp))?["']?\s*$""")
+_IMAGE_RE = re.compile(r"""^["']?[\w./:@\-]+["']?$""")
+_TEXT_ASSIGNMENT_RE = re.compile(r"""\b([A-Za-z_][\w.\-]*)\s*(?:=(?!=)|:\s)\s*(?:"[^"]*"|'[^']*'|\S+)""")
+_URL_CREDENTIALS_RE = re.compile(r"://[^\s/@]+@")
+
+
+def _keys_only(lines: list[str]) -> list[str]:
+    return [f"{m.group(1)}={_HIDDEN}" for m in map(_ASSIGNMENT_RE.match, lines) if m]
+
+
+def _yaml_without_values(lines: list[str]) -> list[str]:
+    """Keeps keys, images and published ports; hides every other value."""
+    kept: list[str] = []
+    section = ""
+    for line in lines:
+        item = _YAML_ENV_ITEM_RE.match(line)
+        key = _YAML_KEY_RE.match(line)
+        if item:
+            kept.append(f"{item.group(1)}{item.group(2)}={_HIDDEN}")
+        elif key:
+            indent, name, value = key.group(1), key.group(2), (key.group(3) or "").strip()
+            section = name if not value else ""
+            if not value:
+                kept.append(f"{indent}{name}:")
+            elif name == "image" and _IMAGE_RE.match(value):
+                kept.append(f"{indent}{name}: {value}")
+            else:
+                kept.append(f"{indent}{name}: {_HIDDEN}")
+        elif section in ("ports", "expose") and _YAML_PORT_RE.match(line):
+            kept.append(line)
+    return kept
+
+
+def _dockerfile_without_values(lines: list[str]) -> list[str]:
+    """Keeps base images, ports and the names of ENV and ARG variables."""
+    kept: list[str] = []
+    for line in lines:
+        instruction, _, rest = line.strip().partition(" ")
+        instruction = instruction.upper()
+        if instruction in ("FROM", "EXPOSE"):
+            kept.append(_scrub_text(line.strip()))
+        elif instruction in ("ENV", "ARG"):
+            names = re.findall(r"([A-Za-z_]\w*)=", re.sub(r"""=("[^"]*"|'[^']*'|\S+)""", "=", rest))
+            names = names or rest.split()[:1]
+            kept.append(f"{instruction} {' '.join(names)}")
+    return kept
+
+
+def _scrub_text(line: str) -> str:
+    """Hides assignments and URL credentials in free text such as a README."""
+    line = _URL_CREDENTIALS_RE.sub(f"://{_HIDDEN}@", line)
+    return _TEXT_ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}={_HIDDEN}", line)

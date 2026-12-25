@@ -43,6 +43,9 @@ class Renderer:
             lines.append(f"  URL: [link]{endpoint}[/link]")
         console.print(Panel("\n".join(lines), title="Deployment Result", border_style="green" if result.success else "red"))
 
+    def render_step(self, step: str) -> None:
+        console.print(f"[dim]  · {step}[/]")
+
     def render_message(self, role: str, content: str) -> None:
         if role == "assistant":
             console.print(f"[magenta]◈[/] {content}")
