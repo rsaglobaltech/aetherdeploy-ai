@@ -100,7 +100,7 @@ async def secrets_node(state: AetherState) -> dict:
         # provider has a runtime backend, write them. Without values the tf
         # resources still get created (containers) so the operator can fill them
         # later via the CLI or console — that path is documented in the README.
-        if provider == "aws" and env != "feature":
+        if provider == "aws":
             any_value_set = any(os.environ.get(f"AETHER_SECRET_VALUE_{s.name.upper()}") for s in specs)
             if any_value_set:
                 region = getattr(proposal, "region", None) or "us-east-1"

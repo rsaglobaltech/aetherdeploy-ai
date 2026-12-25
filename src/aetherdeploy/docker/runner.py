@@ -33,11 +33,25 @@ class DockerRunner:
     def __init__(self) -> None:
         self._cmd = self._detect_compose_cmd()
 
-    def up(self, compose_file: Path, detach: bool = True) -> DockerResult:
-        args = ["up", "--build", "--force-recreate"]
-        if detach:
-            args.append("-d")
-        return self._run(args, compose_file)
+    def up(self, compose_file: Path, services: tuple[str, ...] = ()) -> DockerResult:
+        """Construye y arranca los servicios indicados, o todos.
+
+        No recrea los que ya están en marcha. Construye solo lo que arranca:
+        algunas versiones de Compose sustituyen un contenedor cuando su imagen
+        se vuelve a construir, y el emulador perdería su infraestructura.
+        """
+        built = self._run(["build", *services], compose_file)
+        if not built.ok:
+            return built
+        return self._run(["up", "-d", "--no-recreate", *services], compose_file)
+
+    def publishes(self, compose_file: Path, service: str, port: int) -> bool:
+        """True si el servicio ya publica ese puerto en esta máquina."""
+        return self._run(["port", service, str(port)], compose_file).ok
+
+    def has_exited(self, compose_file: Path, service: str) -> bool:
+        result = self._run(["ps", "--all", "--status", "exited", "--quiet", service], compose_file)
+        return result.ok and bool(result.stdout.strip())
 
     def down(self, compose_file: Path, volumes: bool = False) -> DockerResult:
         args = ["down"]

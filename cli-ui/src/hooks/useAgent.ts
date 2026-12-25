@@ -34,6 +34,7 @@ export interface AgentHook {
 export interface DeploymentResultData {
   action: string
   endpoints: string[]
+  emulated?: string[]
   environments: string[]
   provider?: string
 }
@@ -199,6 +200,7 @@ export function useAgent({ projectPath, envs, dryRun }: UseAgentOptions = {}): A
         setDeploymentResult({
           action: event.action,
           endpoints: event.endpoints,
+          emulated: event.emulated,
           environments: event.environments,
           provider: event.provider,
         })

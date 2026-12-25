@@ -10,7 +10,6 @@ const PROVIDER_LABEL: Record<string, string> = {
   aws: "AWS",
   gcp: "GCP",
   azure: "Azure",
-  localstack: "LocalStack",
 }
 
 export function DeploymentPanel({ result }: Props) {
@@ -44,6 +43,17 @@ export function DeploymentPanel({ result }: Props) {
             <Box key={i} gap={1} paddingLeft={1}>
               <Text color="cyan">→</Text>
               <Text color="white">{ep}</Text>
+            </Box>
+          ))}
+        </Box>
+      )}
+
+      {(result.emulated ?? []).length > 0 && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold color="white">Emulated in AWS Emulator, not in AWS</Text>
+          {result.emulated!.map((resource) => (
+            <Box key={resource} paddingLeft={1}>
+              <Text color="gray">{resource}</Text>
             </Box>
           ))}
         </Box>

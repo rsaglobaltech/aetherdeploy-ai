@@ -118,17 +118,6 @@ def controls(monkeypatch, terraform):
 
 
 @pytest.fixture
-def feature_deploys(monkeypatch):
-    """The feature environment deploys without Docker or LocalStack."""
-    async def ok(*_args, **_kwargs):
-        return {"success": True, "endpoints": ["http://localhost:8080"]}
-
-    monkeypatch.setattr(execution_mod, "_deploy_feature", ok)
-    monkeypatch.setattr("aetherdeploy.conversation.check_credentials_for_envs",
-                        lambda envs, provider, action="deploy": None)
-
-
-@pytest.fixture
 def project(sample_node_project: Path) -> Path:
     return sample_node_project
 

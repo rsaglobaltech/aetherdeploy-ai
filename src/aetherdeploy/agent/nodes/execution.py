@@ -5,9 +5,18 @@ import os
 import re
 from pathlib import Path
 
-from ...agent.tools.shell import run_sync
-from ...docker.composer import DockerComposer
+import yaml
+
+from ...docker.builder import detect_dockerfile
+from ...docker.composer import (
+    GENERATED_DOCKERFILE,
+    GENERATED_DOCKERIGNORE,
+    DockerComposer,
+    app_port,
+)
 from ...docker.runner import DockerRunner
+from ...emulator import EmulatorError, project_id
+from ...emulator import runner as emulator_runner
 from ...environments import validate_environments
 from ...models import DeploymentResult
 from ...terraform.runner import TerraformRunner
@@ -38,20 +47,6 @@ def _is_credential_error(error: str) -> bool:
 # ---------------------------------------------------------------------------
 # Comprobaciones de credenciales
 # ---------------------------------------------------------------------------
-
-def check_feature_credentials() -> dict | None:
-    """Returns a dict with missing fields for the feature environment (LocalStack), or None if OK."""
-    if not os.environ.get("LOCALSTACK_AUTH_TOKEN"):
-        return {
-            "provider": "localstack",
-            "message": (
-                "LocalStack requires an authentication token. "
-                "Get yours at https://app.localstack.cloud/workspace/auth-token"
-            ),
-            "fields": ["LOCALSTACK_AUTH_TOKEN"],
-        }
-    return None
-
 
 def check_prod_credentials(provider: str) -> dict | None:
     """Returns a dict with missing credential fields for the given provider, or None if OK."""
@@ -106,7 +101,7 @@ def check_prod_credentials(provider: str) -> dict | None:
 
 
 async def execution_node(state: AetherState) -> dict:
-    """Executes the requested action, routing by environment: local / feature / prod."""
+    """Executes the requested action, routing by environment: this machine or AWS."""
     emit = _emitter_var.get()
     envs = validate_environments(state.get("target_environments"))
     dry_run = state.get("dry_run", False)
@@ -138,8 +133,6 @@ async def execution_node(state: AetherState) -> dict:
     for env in envs:
         if env == "local":
             result = await _deploy_local(project_path, analysis, proposal)
-        elif env == "feature":
-            result = await _deploy_feature(project_path, analysis, proposal)
         else:
             result = await _deploy_prod(project_path, analysis, proposal, env)
 
@@ -181,7 +174,7 @@ async def _plan_environments(project_path: Path, proposal, envs: list[str], stat
         if env == "local":
             result = {
                 "success": True,
-                "preview": "Local environment uses Docker Compose; no terraform plan required.",
+                "preview": "Local runs in Docker and AWS Emulator, which starts empty: everything would be created.",
             }
         else:
             result = await _terraform_plan_env(project_path, proposal, env)
@@ -261,8 +254,6 @@ async def _destroy_environments(project_path: Path, envs: list[str], state: Aeth
             result = {"success": False, "error": "not confirmed; nothing was destroyed"}
         elif env == "local":
             result = await _destroy_local(project_path)
-        elif env == "feature":
-            result = await _destroy_feature(project_path)
         else:
             result = await _destroy_terraform_env(project_path, env)
 
@@ -294,57 +285,46 @@ async def _destroy_environments(project_path: Path, envs: list[str], state: Aeth
 
 
 async def _destroy_local(project_path: Path) -> dict:
-    """Stops and removes Docker Compose services for the local environment."""
+    """Removes this project's containers; its emulated infrastructure goes with them."""
     emit = _emitter_var.get()
     emit({"type": "progress", "step": "docker_down", "percentage": 50})
-    emit({"type": "message", "role": "assistant", "content": "Stopping local Docker Compose services..."})
+    project_path = project_path.resolve()
 
-    compose_file = project_path / ".aetherdeploy" / "docker-compose.yml"
-    feature_compose = project_path / ".aetherdeploy" / "docker-compose.feature.yml"
-
-    stopped_any = False
-    for cf in (compose_file, feature_compose):
-        if cf.exists():
-            result = _docker.down(cf)
-            if not result.ok:
-                return {"success": False, "error": f"docker compose down failed: {_redact_secrets(result.stderr)}"}
-            stopped_any = True
-
-    if not stopped_any:
-        emit({"type": "message", "role": "assistant", "content": "No local Docker Compose files found; nothing to stop."})
+    compose_file = _own_compose_file(project_path)
+    if compose_file is None:
+        emit({
+            "type": "message",
+            "role": "assistant",
+            "content": "This project has nothing deployed locally; nothing to stop.",
+        })
+    else:
+        emit({"type": "message", "role": "assistant", "content": "Removing the local containers and their emulated infrastructure..."})
+        result = await asyncio.to_thread(_docker.down, compose_file)
+        if not result.ok:
+            return {"success": False, "error": f"docker compose down failed: {_redact_secrets(result.stderr)}"}
+        _forget_local_state(project_path)
+        emit({"type": "message", "role": "assistant", "content": "The local database keeps its data in its Docker volume."})
 
     emit({"type": "progress", "step": "docker_down_done", "percentage": 100})
     return {"success": True}
 
 
-async def _destroy_feature(project_path: Path) -> dict:
-    """Destroys the feature environment: stops Docker Compose (and LocalStack) then
-    purges the Terraform state file.  Running terraform destroy is skipped because
-    LocalStack is ephemeral — stopping the container wipes all resources, making a
-    destroy plan unnecessary and avoiding issues with unsupported API operations."""
-    emit = _emitter_var.get()
+def _own_compose_file(project_path: Path) -> Path | None:
+    """The project's compose file, unless it names the containers of another
+    folder (a copied project) or predates per-project names."""
+    compose_file = project_path / ".aetherdeploy" / "docker-compose.yml"
+    try:
+        name = (yaml.safe_load(compose_file.read_text(encoding="utf-8")) or {}).get("name")
+    except (OSError, yaml.YAMLError, AttributeError):
+        return None
+    return compose_file if name == project_id(project_path) else None
 
-    emit({"type": "progress", "step": "feature_down", "percentage": 40})
-    emit({"type": "message", "role": "assistant", "content": "Stopping feature environment (LocalStack + app containers)..."})
 
-    feature_compose = project_path / ".aetherdeploy" / "docker-compose.feature.yml"
-    if feature_compose.exists():
-        result = _docker.down(feature_compose)
-        if not result.ok:
-            return {"success": False, "error": f"docker compose down failed: {_redact_secrets(result.stderr)}"}
-    else:
-        emit({"type": "message", "role": "assistant", "content": "No feature docker-compose file found; containers may already be stopped."})
-
-    emit({"type": "progress", "step": "feature_state_clean", "percentage": 80})
-    tf_dir = project_path / ".aetherdeploy" / "terraform" / "feature"
-    for stale in ("terraform.tfstate", "terraform.tfstate.backup"):
-        stale_path = tf_dir / stale
-        if stale_path.exists():
-            stale_path.unlink()
-            emit({"type": "message", "role": "assistant", "content": f"Removed stale Terraform state: {stale}"})
-
-    emit({"type": "progress", "step": "feature_down_done", "percentage": 100})
-    return {"success": True}
+def _forget_local_state(project_path: Path) -> None:
+    """The emulator keeps nothing after it stops, so its files and state are stale."""
+    emulator_runner.forget(project_path)
+    for name in ("terraform.tfstate", "terraform.tfstate.backup"):
+        (project_path / ".aetherdeploy" / "terraform" / "local" / name).unlink(missing_ok=True)
 
 
 async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
@@ -364,8 +344,7 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
 
     emit({"type": "progress", "step": f"{env}_tf_init", "percentage": 30})
     emit({"type": "message", "role": "assistant", "content": f"Initializing Terraform for '{env}' (read-only state)..."})
-    backend = env != "feature"
-    init = await _terraform.init_streaming(tf_dir, backend=backend, on_line=_fwd)
+    init = await _terraform.init_streaming(tf_dir, on_line=_fwd)
     if not init.ok:
         return {"success": False, "error": _extract_tf_error(init.stderr or init.stdout)}
 
@@ -373,7 +352,6 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
     emit({"type": "message", "role": "assistant", "content": f"Destroying infrastructure for '{env}'..."})
     destroy = await _terraform.destroy_streaming(
         tf_dir,
-        vars={"environment": env} if env == "feature" else None,
         auto_approve=True,
         on_line=_fwd,
     )
@@ -385,219 +363,131 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
 
 
 async def _deploy_local(project_path: Path, analysis, proposal) -> dict:
-    """Deploys with Docker Compose in the local environment."""
+    """Creates the infrastructure in AWS Emulator and runs the application in Docker."""
     emit = _emitter_var.get()
-    emit({"type": "progress", "step": "docker_build", "percentage": 65})
-    if not _docker.is_available():
-        return {"success": False, "error": "Docker is not available on this system"}
-
-    if analysis is None or proposal is None:
-        return {"success": False, "error": "Missing project analysis or proposal — cannot generate docker-compose"}
-
-    emit({"type": "message", "role": "assistant", "content": "Generating docker-compose.yml..."})
-    compose_content = _composer.generate(analysis, proposal)
-    compose_file = project_path / ".aetherdeploy" / "docker-compose.yml"
-    compose_file.parent.mkdir(parents=True, exist_ok=True)
-    compose_file.write_text(compose_content)
-
-    emit({"type": "progress", "step": "docker_up", "percentage": 80})
-    emit({"type": "message", "role": "assistant", "content": "Starting containers..."})
-    result = _docker.up(compose_file)
-    if not result.ok:
-        return {"success": False, "error": result.stderr or "docker compose up failed"}
-
-    emit({"type": "progress", "step": "docker_ready", "percentage": 100})
-    ports = analysis.exposed_ports or [8080]
-    endpoints = _docker.get_service_urls(compose_file, ports[0])
-    return {"success": True, "endpoints": endpoints, "compose_file": str(compose_file)}
-
-
-async def _deploy_feature(project_path: Path, analysis, proposal) -> dict:
-    """Deploys the feature environment using LocalStack (Docker Compose + Terraform).
-
-    Flow:
-    1. Generates docker-compose.feature.yml including the localstack service.
-    2. Starts Docker Compose (app + localstack + aux services).
-    3. Waits until LocalStack is healthy.
-    4. Runs Terraform against localhost:4566 with dummy credentials.
-    """
-    emit = _emitter_var.get()
-    emit({"type": "progress", "step": "feature_preflight", "percentage": 66})
-    emit({
-        "type": "message",
-        "role": "assistant",
-        "content": "Checking local services required for the feature environment...",
-    })
+    emit({"type": "progress", "step": "local_preflight", "percentage": 65})
+    project_path = project_path.resolve()
+    tf_dir = project_path / ".aetherdeploy" / "terraform" / "local"
 
     if not _docker.is_available():
-        return {
-            "success": False,
-            "error": (
-                "Docker is not available. The feature environment requires LocalStack, "
-                "the app, and a local proxy running via Docker Compose."
-            ),
-        }
-
-    if analysis is None or proposal is None:
-        return {"success": False, "error": "Missing project analysis or proposal — cannot generate feature docker-compose"}
-
-    localstack_ready = _is_localstack_healthy(project_path)
-    if localstack_ready:
-        emit({
-            "type": "message",
-            "role": "assistant",
-            "content": "LocalStack is already responding at localhost:4566 — reusing it for this feature deployment.",
-        })
-    else:
-        emit({
-            "type": "message",
-            "role": "assistant",
-            "content": (
-                "LocalStack is not running at localhost:4566. "
-                "Starting LocalStack, the app, and nginx via Docker Compose."
-            ),
-        })
-
-    emit({"type": "progress", "step": "feature_compose_gen", "percentage": 70})
-    emit({
-        "type": "message",
-        "role": "assistant",
-        "content": "Preparing docker-compose.feature.yml with LocalStack and auxiliary services...",
-    })
-    compose_content = _composer.generate_feature(analysis, proposal)
-    compose_file = project_path / ".aetherdeploy" / "docker-compose.feature.yml"
-    compose_file.parent.mkdir(parents=True, exist_ok=True)
-    compose_file.write_text(compose_content)
-
-    nginx_conf = _composer.generate_nginx_conf(analysis)
-    nginx_conf_file = project_path / ".aetherdeploy" / "nginx.feature.conf"
-    nginx_conf_file.write_text(nginx_conf)
-
-    emit({"type": "progress", "step": "docker_up", "percentage": 74})
-    emit({
-        "type": "message",
-        "role": "assistant",
-        "content": "Running docker compose up to start all feature services...",
-    })
-    result = _docker.up(compose_file)
-    if not result.ok:
-        return {"success": False, "error": f"docker compose up failed: {_redact_secrets(result.stderr)}"}
-
-    emit({"type": "progress", "step": "localstack_wait", "percentage": 78})
-    emit({
-        "type": "message",
-        "role": "assistant",
-        "content": "Waiting for LocalStack to finish booting and pass its healthcheck...",
-    })
-    wait_result = await _wait_for_localstack(project_path)
-    if not wait_result["ok"]:
-        return {"success": False, "error": wait_result["error"]}
-    emit({
-        "type": "message",
-        "role": "assistant",
-        "content": "LocalStack is ready. Continuing with Terraform against the local endpoint.",
-    })
-
-    # Docker and LocalStack are running — compute local endpoints now so they are
-    # always included in the result even if Terraform encounters errors later.
-    ports = analysis.exposed_ports or [8080]
-    local_endpoints = [
-        f"http://localhost:{ports[0]}",
-        "http://localhost",
-    ]
-
-    tf_dir = project_path / ".aetherdeploy" / "terraform" / "feature"
-    if not tf_dir.exists():
-        return {
-            "success": False,
-            "error": f"No Terraform configuration found at {tf_dir}. Run generation first.",
-            "endpoints": local_endpoints,
-        }
-
+        return {"success": False, "error": "Docker is not available on this machine; the local environment needs it"}
     if not _terraform.is_available():
-        return {"success": False, "error": "terraform CLI is not available", "endpoints": local_endpoints}
+        return {"success": False, "error": "Terraform is not available on this machine; the local environment needs it"}
+    if analysis is None or proposal is None:
+        return {"success": False, "error": "Missing project analysis or proposal — cannot deploy locally"}
+    if not tf_dir.exists():
+        return {"success": False, "error": f"No Terraform configuration found at {tf_dir}. Run generation first."}
 
-    # LocalStack is ephemeral — a restart wipes all resources. If a previous state
-    # file references IDs that no longer exist, Terraform's refresh will fail.
-    # Always start fresh: delete the local state before init so every feature deploy
-    # is a clean apply against whatever LocalStack has right now.
-    for stale in ("terraform.tfstate", "terraform.tfstate.backup"):
-        stale_path = tf_dir / stale
-        if stale_path.exists():
-            stale_path.unlink()
+    port = app_port(analysis)
+    previous = _own_compose_file(project_path)
+    if emulator_runner.port_is_busy(port) and not (
+        previous and _docker.publishes(previous, emulator_runner.SERVICE, port)
+    ):
+        return {"success": False, "error": f"Port {port} is in use by another program. Stop it and deploy again."}
+    if previous:
+        stopped = await asyncio.to_thread(_docker.down, previous)
+        if not stopped.ok:
+            return {"success": False, "error": f"docker compose down failed: {_redact_secrets(stopped.stderr)}"}
 
-    # -backend=false: the S3 backend from the template does not exist in LocalStack yet;
-    # feature environments use local state.
-    def _fwd(line: str) -> None:
-        if line.strip():
-            emit({"type": "message", "role": "assistant", "content": _redact_secrets(line)})
+    compose_file = project_path / ".aetherdeploy" / "docker-compose.yml"
+    _forget_local_state(project_path)
+    try:
+        emulator = emulator_runner.for_project(project_path, port)
+        emulator.prepare()
+        _write_local_files(project_path, compose_file, analysis, proposal, emulator)
+        resources = await _start_locally(compose_file, tf_dir, emulator, proposal.region)
+        await _wait_for_app(compose_file, port, analysis)
+    except (EmulatorError, _LocalDeployError) as exc:
+        await asyncio.to_thread(_docker.down, compose_file)
+        _forget_local_state(project_path)
+        return {"success": False, "error": _redact_secrets(str(exc))}
 
-    emit({"type": "progress", "step": "tf_init", "percentage": 82})
-    emit({"type": "message", "role": "assistant", "content": "Initializing Terraform for the feature environment..."})
-    init = await _terraform.init_streaming(tf_dir, backend=False, on_line=_fwd)
-    if not init.ok:
-        return {"success": False, "error": _extract_tf_error(init.stderr or init.stdout), "endpoints": local_endpoints}
-
-    emit({"type": "progress", "step": "tf_apply", "percentage": 90})
-    emit({"type": "message", "role": "assistant", "content": "Provisioning services in LocalStack..."})
-    apply = await _terraform.apply_streaming(
-        tf_dir,
-        vars={"environment": "feature"},
-        auto_approve=True,
-        on_line=_fwd,
-    )
-    if not apply.ok:
-        return {"success": False, "error": _extract_tf_error(apply.stderr or apply.stdout), "endpoints": local_endpoints}
-
-    output = _terraform.output(tf_dir)
-    tf_endpoints = _extract_endpoints(output.stdout)
-    all_endpoints = local_endpoints + tf_endpoints
-
-    health = await _run_health_checks(all_endpoints, analysis, "feature")
-    emit({"type": "progress", "step": "feature_done", "percentage": 100})
-
-    if not health.ok:
-        return {
-            "success": False,
-            "error": f"Post-deploy health checks failed:\n{health.summary()}",
-            "endpoints": all_endpoints,
-            "localstack": True,
-            "compose_file": str(compose_file),
-            "health": _health_to_dict(health),
-        }
-
+    emit({"type": "progress", "step": "local_done", "percentage": 100})
     return {
         "success": True,
-        "endpoints": all_endpoints,
-        "localstack": True,
+        "endpoints": _docker_urls(port),
+        "emulated": resources,
+        "emulator_url": emulator.url,
         "compose_file": str(compose_file),
-        "health": _health_to_dict(health),
     }
 
 
-async def _wait_for_localstack(project_path: Path, timeout: int = 60) -> dict:
-    """Polls until LocalStack responds at localhost:4566 or the timeout is reached."""
-    import time
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        r = run_sync(
-            ["curl", "-sf", "http://localhost:4566/_localstack/health"],
-            cwd=str(project_path),
-        )
-        if r.ok:
-            return {"ok": True}
-        await asyncio.sleep(3)
-    return {"ok": False, "error": f"LocalStack did not respond within {timeout}s"}
+class _LocalDeployError(RuntimeError):
+    """A step of the local deployment failed; its message is for the person."""
 
 
-def _is_localstack_healthy(project_path: Path) -> bool:
-    """Returns True if LocalStack is already responding before starting Compose."""
-    result = run_sync(
-        ["curl", "-sf", "http://localhost:4566/_localstack/health"],
-        cwd=str(project_path),
-    )
-    return result.ok
+def _docker_urls(port: int) -> list[str]:
+    return [f"http://localhost:{port}"]
+
+
+def _write_local_files(project_path: Path, compose_file: Path, analysis, proposal, emulator) -> None:
+    compose_file.write_text(_composer.generate(analysis, proposal, project_path, emulator), encoding="utf-8")
+    if detect_dockerfile(project_path) is None:
+        dockerfile = project_path / GENERATED_DOCKERFILE
+        dockerfile.parent.mkdir(parents=True, exist_ok=True)
+        dockerfile.write_text(_composer.generate_dockerfile(analysis, project_path), encoding="utf-8")
+        dockerfile.with_name("Dockerfile.dockerignore").write_text(GENERATED_DOCKERIGNORE, encoding="utf-8")
+
+
+async def _start_locally(compose_file: Path, tf_dir: Path, emulator, region: str) -> list[str]:
+    """Starts the emulator, applies Terraform in it and then starts the application."""
+    emit = _emitter_var.get()
+
+    def say(step: str, percentage: int, content: str) -> None:
+        emit({"type": "progress", "step": step, "percentage": percentage})
+        emit({"type": "message", "role": "assistant", "content": content})
+
+    def forward(line: str) -> None:
+        if line.strip():
+            emit({"type": "message", "role": "assistant", "content": _redact_secrets(line)})
+
+    say("emulator_up", 68, "Starting AWS Emulator (the first time, its image is built)...")
+    started = await asyncio.to_thread(_docker.up, compose_file, (emulator_runner.SERVICE,))
+    if not started.ok:
+        raise _LocalDeployError(f"AWS Emulator could not start: {started.stderr}")
+    await emulator_runner.wait_until_ready(emulator)
+    emulator.share_with_app()
+
+    terraform = _terraform.with_env(emulator.terraform_environment(region))
+    say("tf_init", 76, "Initializing Terraform...")
+    init = await terraform.init_streaming(tf_dir, on_line=forward)
+    if not init.ok:
+        raise _LocalDeployError(_extract_tf_error(init.stderr or init.stdout))
+    say("tf_apply", 82, "Creating the infrastructure in AWS Emulator...")
+    applied = await terraform.apply_streaming(tf_dir, auto_approve=True, on_line=forward)
+    if not applied.ok:
+        raise _LocalDeployError(_extract_tf_error(applied.stderr or applied.stdout))
+
+    say("docker_up", 90, "Building and starting the application...")
+    app = await asyncio.to_thread(_docker.up, compose_file, ("app",))
+    if not app.ok:
+        raise _LocalDeployError(f"The application could not start: {app.stderr[-2000:]}")
+    return terraform.resources(tf_dir)
+
+
+async def _wait_for_app(compose_file: Path, port: int, analysis) -> None:
+    """Returns once the application answers. Any answer that is not a server
+    error counts: an API may have nothing at ``/``."""
+    emit = _emitter_var.get()
+    emit({"type": "progress", "step": "local_healthcheck", "percentage": 95})
+    timeout = _health_timeout_for_env("local")
+    probe = asyncio.create_task(check_endpoints(
+        _docker_urls(port), analysis=analysis, timeout_s=timeout, interval_s=1.0, accept=lambda status: status < 500,
+    ))
+    reason = f"did not answer at http://localhost:{port} within {timeout:.0f}s"
+    try:
+        while not probe.done():
+            await asyncio.wait({probe}, timeout=2)
+            if not probe.done() and await asyncio.to_thread(_docker.has_exited, compose_file, "app"):
+                reason = "stopped right after starting"
+                break
+        else:
+            if probe.result().ok:
+                return
+    finally:
+        probe.cancel()
+    logs = await asyncio.to_thread(_docker.logs, compose_file, "app", 30)
+    raise _LocalDeployError(f"The application {reason}. Its last log lines:\n{logs.stdout or logs.stderr}")
 
 
 async def _deploy_prod(project_path: Path, analysis, proposal, env: str) -> dict:
@@ -674,17 +564,12 @@ async def _terraform_plan_env(project_path: Path, proposal, env: str) -> dict:
         if line:
             emit({"type": "message", "role": "assistant", "content": _friendly_tf_line(_redact_secrets(line))})
 
-    backend = env != "feature"
     emit({
         "type": "message",
         "role": "assistant",
-        "content": (
-            "Initializing Terraform with local state for the feature environment..."
-            if env == "feature"
-            else "Initializing Terraform with the remote provider backend..."
-        ),
+        "content": "Initializing Terraform with the remote provider backend...",
     })
-    init = await _terraform.init_streaming(tf_dir, backend=backend, on_line=_fwd)
+    init = await _terraform.init_streaming(tf_dir, on_line=_fwd)
     if not init.ok:
         err = _extract_tf_error(init.stderr or init.stdout)
         return {"success": False, "error": err, "credential_error": _is_credential_error(err)}
@@ -693,14 +578,9 @@ async def _terraform_plan_env(project_path: Path, proposal, env: str) -> dict:
     emit({
         "type": "message",
         "role": "assistant",
-        "content": (
-            f"Calculating changes for '{env}' with terraform plan -refresh=false..."
-            if env == "feature"
-            else f"Calculating changes for '{env}' with terraform plan..."
-        ),
+        "content": f"Calculating changes for '{env}' with terraform plan...",
     })
-    vars = {"environment": env} if env == "feature" else None
-    plan = await _terraform.plan_streaming(tf_dir, vars=vars, refresh=env != "feature", on_line=_fwd)
+    plan = await _terraform.plan_streaming(tf_dir, on_line=_fwd)
     if not plan.ok:
         err = _extract_tf_error(plan.stderr or plan.stdout)
         return {"success": False, "error": err, "credential_error": _is_credential_error(err)}
@@ -742,7 +622,7 @@ def _health_timeout_for_env(env: str) -> float:
             return max(1.0, float(override))
         except ValueError:
             pass
-    return 30.0 if env == "feature" else 180.0
+    return 120.0 if env == "local" else 180.0
 
 
 async def _run_health_checks(endpoints: list[str], analysis, env: str):
@@ -818,8 +698,6 @@ def _deployment_preview(proposal, env: str, tf_dir: Path) -> str:
         f"Plan for '{env}': Terraform will use provider {provider.upper()} in {region}.",
         f"IaC directory: {tf_dir}",
     ]
-    if env == "feature":
-        lines.append("Feature mode: same AWS resources declared, pointing to LocalStack.")
     if services:
         rendered = ", ".join(f"{svc.service_name} ({svc.purpose})" for svc in services[:6])
         lines.append(f"Resources to preview: {rendered}.")
@@ -861,7 +739,6 @@ def _redact_secrets(text: str) -> str:
         "AZURE_CLIENT_ID",
         "AZURE_CLIENT_SECRET",
         "AZURE_TENANT_ID",
-        "LOCALSTACK_AUTH_TOKEN",
     ):
         value = os.environ.get(key)
         if value and len(value) >= 4:

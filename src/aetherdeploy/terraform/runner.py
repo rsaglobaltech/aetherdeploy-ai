@@ -27,9 +27,24 @@ class TerraformResult:
 class TerraformRunner:
     """Wrapper del CLI de Terraform con streaming de output."""
 
-    def __init__(self, binary: str | None = None, timeout: int | None = None) -> None:
+    def __init__(
+        self,
+        binary: str | None = None,
+        timeout: int | None = None,
+        env: dict[str, str] | None = None,
+    ) -> None:
+        self._env = env  # None: hereda el entorno de este proceso
         self._bin = binary or get_config().terraform_binary
         self._timeout = timeout or int(os.environ.get("AETHER_TERRAFORM_TIMEOUT", "1800"))
+
+    def with_env(self, env: dict[str, str]) -> "TerraformRunner":
+        """El mismo Terraform, con ese entorno y ninguna otra variable."""
+        return TerraformRunner(self._bin, self._timeout, env)
+
+    def resources(self, workdir: Path) -> list[str]:
+        """Recursos que Terraform ha creado, sin las consultas (``data``)."""
+        result = self._run(["state", "list"], workdir)
+        return [r for r in result.stdout.split() if not r.startswith("data.")] if result.ok else []
 
     def init(self, workdir: Path, backend: bool = True) -> TerraformResult:
         args = ["init", "-no-color"]
@@ -84,6 +99,7 @@ class TerraformRunner:
                 capture_output=True,
                 text=True,
                 cwd=str(workdir),
+                env=self._env,
                 timeout=self._timeout,
             )
         except subprocess.TimeoutExpired as exc:
@@ -127,6 +143,7 @@ class TerraformRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=str(workdir),
+            env=self._env,
         )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=self._timeout)
@@ -234,6 +251,7 @@ class TerraformRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=str(workdir),
+            env=self._env,
             start_new_session=True,
         )
         stdout_lines: list[str] = []

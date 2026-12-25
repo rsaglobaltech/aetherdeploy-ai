@@ -24,7 +24,7 @@ def before_apply(order: list[str], env: str) -> list[str]:
     return [step for step in head if not step.startswith("terraform")]
 
 
-@pytest.mark.parametrize("env", ["prod", "hotfix"])
+@pytest.mark.parametrize("env", ["prod", "hotfix", "feature"])
 def test_scn_006a_conversation(talk, controls, aws_credentials, env):
     """REQ-006 SCN-006a"""
     talk(f"deploy to {env}", YES)
@@ -108,3 +108,21 @@ async def test_scn_006d_sdk_without_approval_applies_nothing(controls, aws_crede
     result = await AetherDeploy().deploy(project=str(project), environments=["prod"])
     assert not result.success
     assert controls == [] and generated(project) == []
+
+
+async def test_scn_006c_feature_keeps_its_state_like_prod(monkeypatch, project):
+    """REQ-006 SCN-006c: a real environment never keeps its state only on one machine."""
+    from types import SimpleNamespace
+
+    import aetherdeploy.agent.nodes.generation as generation
+    from aetherdeploy.models import ArchitectureProposal
+
+    monkeypatch.setattr(generation, "get_config", lambda: SimpleNamespace(state_backend="remote"))
+    monkeypatch.setattr(generation, "ensure_state_backend", lambda _backend: SimpleNamespace(
+        to_dict=dict, skipped_reason="test", errors=[], ok=True))
+    await generation.generation_node({
+        "project_path": str(project), "target_environments": ["local", "feature"],
+        "architecture_proposal": ArchitectureProposal(provider="aws", region="us-east-1")})
+    folder = project / ".aetherdeploy" / "terraform"
+    assert 'backend "s3"' in (folder / "feature" / "main.tf").read_text()
+    assert 'backend "s3"' not in (folder / "local" / "main.tf").read_text()

@@ -41,6 +41,10 @@ class Renderer:
         lines = [f"Status: {status}"]
         for endpoint in result.endpoints:
             lines.append(f"  URL: [link]{endpoint}[/link]")
+        for env in result.environments.values():
+            if env.get("emulated"):
+                lines.append(f"Emulated in AWS Emulator ({env['emulator_url']}), not in AWS:")
+                lines.extend(f"  {resource}" for resource in env["emulated"])
         console.print(Panel("\n".join(lines), title="Deployment Result", border_style="green" if result.success else "red"))
 
     def render_step(self, step: str) -> None:

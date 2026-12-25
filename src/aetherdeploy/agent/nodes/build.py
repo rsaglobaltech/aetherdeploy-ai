@@ -34,7 +34,7 @@ from ..context import _emitter_var
 from ..state import AetherState
 
 
-SKIP_ENVS: frozenset[str] = frozenset({"local", "feature"})
+SKIP_ENVS: frozenset[str] = frozenset({"local"})
 
 
 def _project_slug(project_path: Path) -> str:

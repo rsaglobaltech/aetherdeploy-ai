@@ -36,7 +36,7 @@ export type AgentEvent =
   | { type: "waiting_credentials"; provider: string; message: string; fields: string[] }
   | { type: "progress"; step: string; percentage: number }
   | { type: "error"; message: string; recoverable: boolean }
-  | { type: "deployment_complete"; action: string; endpoints: string[]; environments: string[]; provider?: string }
+  | { type: "deployment_complete"; action: string; endpoints: string[]; emulated?: string[]; environments: string[]; provider?: string }
   | { type: "done" }
 
 // Comandos que el frontend envía via stdin

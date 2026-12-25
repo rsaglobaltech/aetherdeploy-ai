@@ -521,7 +521,7 @@ async def _finish(graph, config: dict, first_answer: bool | None = None) -> None
         if "promotion" in snapshot.next:
             result = values.get("deployment_result")
             endpoints = ", ".join(result.endpoints) if result else ""
-            console.print("\n[bold green]✓ Your app is running in the feature environment (LocalStack).[/bold green]")
+            console.print("\n[bold green]✓ Your app is running in the feature environment.[/bold green]")
             console.print(f"  Endpoints: [cyan]{endpoints or '—'}[/cyan]")
             if answer is None:
                 answer = _said_yes(typer.prompt("\nPromote to real production?", default="n"))

@@ -11,7 +11,7 @@ from collections.abc import Iterable
 ENVIRONMENTS: tuple[str, ...] = ("local", "feature", "hotfix", "prod")
 
 # Environments that change a real cloud account.
-REAL_ENVIRONMENTS: frozenset[str] = frozenset({"hotfix", "prod"})
+REAL_ENVIRONMENTS: frozenset[str] = frozenset({"feature", "hotfix", "prod"})
 
 # GCP and Azure templates do not produce valid infrastructure yet.
 SUPPORTED_PROVIDERS: frozenset[str] = frozenset({"aws"})

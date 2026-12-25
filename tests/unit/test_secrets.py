@@ -255,7 +255,7 @@ def test_secrets_node_provisions_when_values_supplied(tmp_path: Path, monkeypatc
     assert written and written[0]["status"] == "written"
 
 
-def test_secrets_node_skips_feature_env_provisioning(tmp_path: Path, monkeypatch):
+def test_secrets_node_provisions_feature_as_a_real_env(tmp_path: Path, monkeypatch):
     (tmp_path / ".env.example").write_text("JWT_SECRET=\n")
     feature_tf = tmp_path / ".aetherdeploy" / "terraform" / "feature"
     feature_tf.mkdir(parents=True)
@@ -272,7 +272,7 @@ def test_secrets_node_skips_feature_env_provisioning(tmp_path: Path, monkeypatch
                     }
                 )
             )
-    # Feature uses LocalStack — never touch real Secrets Manager
-    prov.assert_not_called()
+    # REQ-006: feature is a real environment, like hotfix and prod
+    prov.assert_called_once()
     assert (feature_tf / "secrets.tf").exists()
     assert out["current_step"] == "secrets_done"

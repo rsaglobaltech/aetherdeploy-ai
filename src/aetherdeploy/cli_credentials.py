@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from .environments import REAL_ENVIRONMENTS
-from .agent.nodes.execution import check_feature_credentials, check_prod_credentials
+from .agent.nodes.execution import check_prod_credentials
 
 # Keys accepted from external sources (frontend, env). Anything else is dropped.
 ALLOWED_CREDENTIAL_KEYS: frozenset[str] = frozenset({
@@ -22,7 +22,6 @@ ALLOWED_CREDENTIAL_KEYS: frozenset[str] = frozenset({
     "AZURE_CLIENT_ID",
     "AZURE_CLIENT_SECRET",
     "AZURE_TENANT_ID",
-    "LOCALSTACK_AUTH_TOKEN",
 })
 
 
@@ -103,12 +102,6 @@ async def validate_provider_credentials(provider: str) -> tuple[bool, str]:
         except ImportError:
             return False, "Cannot verify Azure credentials: azure-identity is not installed."
 
-    if provider == "localstack":
-        token = os.environ.get("LOCALSTACK_AUTH_TOKEN", "")
-        if not token or len(token) < 8:
-            return False, "LOCALSTACK_AUTH_TOKEN is invalid or too short."
-        return True, "LocalStack token received."
-
     return True, f"Credentials for '{provider}' received (no verification available)."
 
 
@@ -119,13 +112,7 @@ async def validate_required_credentials(
 ) -> tuple[bool, str]:
     """Validates all credentials needed for the given environments and action."""
     for env in envs:
-        if env == "feature":
-            if requested_action == "plan":
-                continue
-            ok, msg = await validate_provider_credentials("localstack")
-            if not ok:
-                return ok, msg
-        elif env in REAL_ENVIRONMENTS:
+        if env in REAL_ENVIRONMENTS:
             ok, msg = await validate_provider_credentials(provider)
             if not ok:
                 return ok, msg
@@ -139,13 +126,7 @@ def check_credentials_for_envs(
 ) -> dict | None:
     """Synchronous presence-check (no network call). Returns missing fields dict or None."""
     for env in envs:
-        if env == "feature":
-            if requested_action == "plan":
-                continue
-            missing = check_feature_credentials()
-            if missing:
-                return missing
-        elif env in REAL_ENVIRONMENTS:
+        if env in REAL_ENVIRONMENTS:
             missing = check_prod_credentials(provider)
             if missing:
                 return missing
@@ -155,8 +136,6 @@ def check_credentials_for_envs(
 def credential_fields_for(envs: list[str], provider: str) -> dict:
     """Returns the expected credential field names for the given envs/provider."""
     for env in envs:
-        if env == "feature":
-            return {"provider": "localstack", "fields": ["LOCALSTACK_AUTH_TOKEN"]}
         if env in REAL_ENVIRONMENTS:
             fields = {
                 "aws": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],

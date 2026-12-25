@@ -61,7 +61,6 @@ export function CredentialsInput({ provider, message, fields, onSubmit, onCancel
   })
 
   const providerLabel: Record<string, string> = {
-    localstack: "LocalStack",
     aws: "AWS",
     gcp: "GCP",
     azure: "Azure",

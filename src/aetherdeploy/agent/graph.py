@@ -193,7 +193,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
 
     interrupt_before=["confirmation", "promotion"] implementa dos Human-in-the-Loop:
     1. Antes de confirmation: el usuario aprueba la propuesta de arquitectura.
-    2. Antes de promotion: el usuario decide si promover de LocalStack a prod real.
+    2. Antes de promotion: el usuario decide si promover de feature a prod.
 
     Parameters
     ----------

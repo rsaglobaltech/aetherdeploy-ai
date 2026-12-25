@@ -236,11 +236,11 @@ def test_preflight_node_skips_when_disabled(monkeypatch):
     assert out["current_step"] == "preflight_skipped"
 
 
-def test_preflight_node_skips_feature_and_local():
+def test_preflight_node_skips_local():
     with _emitter_ctx():
         out = asyncio.run(
             preflight_node_mod.preflight_node(
-                {"target_environments": ["local", "feature"], "requested_action": "deploy"}
+                {"target_environments": ["local"], "requested_action": "deploy"}
             )
         )
     assert out["current_step"] == "preflight_skipped"
@@ -290,3 +290,8 @@ def test_preflight_node_passes_when_no_blocks():
             )
     assert out["current_step"] == "preflight_done"
     assert out["preflight_results"]["prod"]["blocked"] is False
+
+
+def test_preflight_checks_feature_as_a_real_env():
+    """REQ-006: feature gets the same controls as hotfix and prod."""
+    assert preflight_node_mod.SKIP_ENVS == {"local"}

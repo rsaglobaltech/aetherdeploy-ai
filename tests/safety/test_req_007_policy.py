@@ -40,7 +40,7 @@ PORT_80 = json.dumps({"results": {"failed_checks": [
     {"check_id": "CKV_AWS_260", "check_name": "port 80 open", "resource": "aws_security_group.alb", "file_path": "/main.tf"}]}})
 
 
-@pytest.mark.parametrize("env", ["prod", "hotfix"])
+@pytest.mark.parametrize("env", ["prod", "hotfix", "feature"])
 @pytest.mark.parametrize("disabled", ["", "1"])
 def test_scn_007a_no_scanner_installed(talk, controls, terraform, aws_credentials, real_policy, monkeypatch, env, disabled):
     """REQ-007 SCN-007a"""

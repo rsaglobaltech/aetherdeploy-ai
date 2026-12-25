@@ -10,9 +10,15 @@ Map requirements to scenarios, domain model elements, implementation artifacts, 
 | REQ-003 | - | `features/deploy-safety/REQ-003.feature` | UC-003 Pedir una acción en lenguaje natural | - | - | - | - | tests/safety/test_req_003_unclear_phrases.py | Implemented |
 | REQ-004 | - | `features/deploy-safety/REQ-004.feature` | UC-004 Elegir el entorno | - | - | - | - | tests/safety/test_req_004_environment.py | Implemented |
 | REQ-005 | - | `features/deploy-safety/REQ-005.feature` | UC-005 Analizar un proyecto | - | - | - | - | tests/safety/test_req_005_llm_secrets.py | Implemented |
-| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_006_same_controls.py | Implemented |
+| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_006_same_controls.py, tests/unit/test_preflight.py, tests/unit/test_secrets.py | Implemented |
 | REQ-007 | - | `features/deploy-safety/REQ-007.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_007_policy.py | Implemented |
 | REQ-008 | - | `features/deploy-safety/REQ-008.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_008_cli.py | Implemented |
 | REQ-009 | - | `features/deploy-safety/REQ-009.feature` | UC-007 Reanudar un despliegue | - | - | - | - | tests/safety/test_req_009_resume.py | Implemented |
 | REQ-010 | - | `features/deploy-safety/REQ-010.feature` | UC-008 Promover a producción | - | - | - | - | tests/safety/test_req_010_promotion.py | Implemented |
 | REQ-011 | - | `features/deploy-safety/REQ-011.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_011_unsupported.py, tests/unit/test_providers.py | Implemented |
+| REQ-012 | - | `features/local-environment/REQ-012.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_012_emulator.py | Implemented |
+| REQ-013 | - | `features/local-environment/REQ-013.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_013_never_aws.py | Implemented |
+| REQ-014 | - | `features/local-environment/REQ-014.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_014_any_folder.py | Implemented |
+| REQ-015 | - | `features/local-environment/REQ-015.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_015_projects_apart.py | Implemented |
+| REQ-016 | - | `features/local-environment/REQ-016.feature` | UC-010 Comprobar las plantillas | - | - | - | - | tests/emulator/test_req_016_templates.py | Implemented |
+| REQ-017 | - | `features/local-environment/REQ-017.feature` | UC-009 Desplegar en local | - | - | - | - | tests/local/test_req_017_telemetry.py | Implemented |

@@ -1,0 +1,45 @@
+# REQ-012 to REQ-016: the local environment works, and every AWS template
+# applies in AWS Emulator, Amazon's local emulator. No AWS account and no secret.
+#
+# Amazon publishes the emulator several times a day and offers no fixed version,
+# so each run uses the current one and prints it.
+name: AWS Emulator
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: nano, tests: "tests/emulator/test_req_016_templates.py -k nano" }
+          - { name: micro, tests: "tests/emulator/test_req_016_templates.py -k micro" }
+          - { name: small, tests: "tests/emulator/test_req_016_templates.py -k small" }
+          - { name: standard, tests: "tests/emulator/test_req_016_templates.py -k standard" }
+          - { name: large, tests: "tests/emulator/test_req_016_templates.py -k large" }
+          - { name: broken-template, tests: "tests/emulator/test_req_016_templates.py -k broken" }
+          - { name: local-deploy, tests: "tests/emulator/test_local_deploy.py" }
+    name: emulator (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: pip install -e ".[dev]"
+      - run: docker build -t aetherdeploy-aws-emulator src/aetherdeploy/emulator
+      - run: docker run --rm aetherdeploy-aws-emulator --version
+      - run: pytest -v -s ${{ matrix.tests }}
+        env:
+          AETHER_EMULATOR_TESTS: '1'

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Callable, Iterable
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -118,6 +118,7 @@ async def _probe_endpoint(
     probe_paths: Iterable[str],
     timeout_s: float,
     interval_s: float,
+    accept: Callable[[int], bool],
 ) -> EndpointHealth:
     if not _is_probeable(url):
         return EndpointHealth(url=url, status="skipped", error="non-http endpoint")
@@ -134,7 +135,7 @@ async def _probe_endpoint(
             t0 = time.monotonic()
             code, err = await _probe_once(client, candidate)
             latency_ms = int((time.monotonic() - t0) * 1000)
-            if code is not None and code in SUCCESS_STATUSES:
+            if code is not None and accept(code):
                 return EndpointHealth(
                     url=candidate,
                     status="ok",
@@ -162,6 +163,7 @@ async def check_endpoints(
     analysis: ProjectAnalysis | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     interval_s: float = DEFAULT_INTERVAL_S,
+    accept: Callable[[int], bool] = SUCCESS_STATUSES.__contains__,
 ) -> HealthReport:
     """Probes every endpoint until one path returns success or the timeout elapses.
 
@@ -177,6 +179,6 @@ async def check_endpoints(
     report = HealthReport()
     async with httpx.AsyncClient(follow_redirects=True) as client:
         for url in urls:
-            check = await _probe_endpoint(client, url, probe_paths, timeout_s, interval_s)
+            check = await _probe_endpoint(client, url, probe_paths, timeout_s, interval_s, accept)
             report.checks.append(check)
     return report

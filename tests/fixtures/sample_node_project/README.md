@@ -17,9 +17,3 @@ The API listens on port `3000`.
 - `GET /api/products`
 - `GET /api/products/:id`
 - `POST /api/products`
-
-## LocalStack
-
-```bash
-docker compose -f docker-compose.localstack.yml up -d
-```

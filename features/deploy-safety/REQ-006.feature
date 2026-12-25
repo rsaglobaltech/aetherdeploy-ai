@@ -19,6 +19,12 @@ Feature: Todos los canales pasan por los mismos controles
     Then el sistema pide las credenciales antes de generar cambios
 
   @REQ-006
+  Scenario: Feature es un entorno real
+    Given una propuesta aprobada para feature
+    When la persona escribe /deploy
+    Then los controles se ejecutan antes de terraform apply
+
+  @REQ-006
   Scenario: SDK sin aprobación
     Given una llamada al SDK para desplegar prod sin función de aprobación
     When la propuesta está lista
