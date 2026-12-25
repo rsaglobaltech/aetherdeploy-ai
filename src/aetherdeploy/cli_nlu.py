@@ -77,7 +77,12 @@ _PROVIDER_MAP: dict[str, str] = {
 _ENV_RE = re.compile(
     r"""(?ix)
     (?<![\w\-/.])
-    ( prod(?:uction)? | producci[oó]n | hotfix | feature | local | dev(?:elopment)? )
+    ( prod(?:uction)? | producci[oó]n | hotfix | feature | local | dev(?:elopment)? |
+      integration (?!\s+tests?\b) | integraci[oó]n |
+      # "release" is also a verb: "release this to prod" does not name the environment.
+      (?: ^\s* | (?<=\bto\ ) | (?<=\bin\ ) | (?<=\ben\ ) | (?<=\ba\ ) | (?<=\bthe\ ) | (?<=\bla\ ) | (?<=\bde\ ) |
+          (?<=\bfrom\ ) | (?<=\bdestroy\ ) | (?<=\bdestruye\ ) | (?<=\belimina\ ) | (?<=\bborra\ ) | (?<=\bdeploy\ ) |
+          (?<=\bplan\ ) ) release (?: (?=\s*[.!]?\s*$) | (?<=\w\ release) ) )
     (?![\w\-/]|\.\w)
 """,
 )
@@ -87,6 +92,8 @@ _ENV_MAP: dict[str, str] = {
     "hotfix": "hotfix",
     "feature": "feature",
     "local": "local",
+    "integration": "integration", "integración": "integration", "integracion": "integration",
+    "release": "release",
     "dev": "feature", "development": "feature",
 }
 
@@ -123,6 +130,7 @@ def detect_action(text: str) -> str | None:
     if _NEGATION_RE.search(plain) or _QUESTION_RE.search(plain):
         return None
 
+    text = _ENV_RE.sub(" ", text)  # "destroy release" does not ask to deploy
     destroys = bool(_DESTROY_RE.search(text))
     plans = bool(_PLAN_RE.search(text))
     deploys = bool(_EXPLICIT_DEPLOY_RE.search(text))
@@ -147,7 +155,7 @@ def detect_provider(text: str) -> str | None:
 
 def detect_environments(text: str) -> list[str]:
     """Returns the environments a phrase names, in order and without duplicates."""
-    return list(dict.fromkeys(_ENV_MAP[m.group(1).lower()] for m in _ENV_RE.finditer(text)))
+    return list(dict.fromkeys(_ENV_MAP[m.group(1).strip().lower()] for m in _ENV_RE.finditer(text)))
 
 
 def detect_unknown_environment(text: str) -> str | None:

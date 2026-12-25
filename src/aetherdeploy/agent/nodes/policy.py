@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 from ...policy import PolicyResult, run_policy_gate
+from ...projects import terraform_folder
 from ..context import _emitter_var
 from ..state import AetherState
 
@@ -77,7 +78,7 @@ async def policy_node(state: AetherState) -> dict:
     emit({"type": "progress", "step": "policy_start", "percentage": 64})
 
     for env in envs:
-        tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+        tf_dir = terraform_folder(project_path, env)
         if not tf_dir.exists():
             aggregate[env] = {"skipped": True, "reason": "no terraform directory"}
             continue

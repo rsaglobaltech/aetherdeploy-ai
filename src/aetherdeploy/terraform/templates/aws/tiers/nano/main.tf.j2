@@ -10,12 +10,12 @@ terraform {
     aws = { source = "hashicorp/aws", version = "~> 5.0" }
   }
   {% if backend %}
+  # backend.hcl says in which bucket: its name carries the number of the account.
   backend "s3" {
-    bucket         = "{{ backend.bucket }}"
-    key            = "{{ backend.key }}"
-    region         = "{{ backend.region }}"
-    encrypt        = true
-    dynamodb_table = "{{ backend.dynamodb_table }}"
+    key          = "{{ backend.key }}"
+    region       = "{{ backend.region }}"
+    encrypt      = true
+    use_lockfile = true
   }
   {% endif %}
 }
@@ -27,10 +27,13 @@ provider "aws" {
 
 variable "aws_region"   { default = "{{ proposal.region }}" }
 variable "project_name" { default = "{{ project_name }}" }
-variable "environment"  { default = "{{ environment }}" }
+variable "environment"  { default = "{{ label }}" }
+
+data "aws_caller_identity" "current" {}
 
 resource "aws_s3_bucket" "site" {
-  bucket = "${var.project_name}-${var.environment}-site"
+  # S3 names are global: the account makes this one unique.
+  bucket = "${var.project_name}-${var.environment}-site-${data.aws_caller_identity.current.account_id}"
   # Its files are a copy of what the project compiles.
   force_destroy = true
 }

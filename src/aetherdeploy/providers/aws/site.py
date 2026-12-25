@@ -1,10 +1,14 @@
 """Publishes the files of a static site: S3 and the CloudFront cache."""
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import mimetypes
 import os
+import tempfile
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +71,30 @@ def _client(name: str, region: str) -> Any:
 
 def publish(project_path: Path, bucket: str, distribution_id: str | None, region: str) -> int:
     """Uploads the site and renews the cache. Returns how many files it uploaded."""
-    files = files_to_publish(project_path)
+    return _upload(files_to_publish(project_path), bucket, distribution_id, region)
+
+
+def save_package(store: Any, project_path: Path) -> str:
+    """Keeps the compiled files, so prod receives these and not a new compilation. Returns their SHA-256."""
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", zipfile.ZIP_DEFLATED) as package:
+        for key, path in sorted(files_to_publish(project_path).items()):
+            package.writestr(zipfile.ZipInfo(key), path.read_bytes())  # no dates: same files, same package
+    digest = hashlib.sha256(content.getvalue()).hexdigest()
+    store.write(f"sites/{digest}.zip", content.getvalue())
+    return digest
+
+
+def publish_package(store: Any, digest: str, bucket: str, distribution_id: str | None, region: str) -> int:
+    content = store.read(f"sites/{digest}.zip")
+    if content is None or hashlib.sha256(content).hexdigest() != digest:
+        raise RuntimeError(f"the validated files {digest[:12]} are missing or were changed")
+    with zipfile.ZipFile(io.BytesIO(content)) as package, tempfile.TemporaryDirectory() as folder:
+        files = {name: Path(package.extract(name, folder)) for name in package.namelist()}
+        return _upload(files, bucket, distribution_id, region)
+
+
+def _upload(files: dict[str, Path], bucket: str, distribution_id: str | None, region: str) -> int:
     if not files:
         raise RuntimeError("there are no compiled files")
     s3 = _client("s3", region)

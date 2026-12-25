@@ -18,11 +18,18 @@ from ...docker.composer import (
 from ...docker.runner import DockerRunner
 from ...emulator import EmulatorError, project_id
 from ...emulator import runner as emulator_runner
-from ...environments import validate_environments
-from ...models import DeploymentResult
-from ...projects import project_slug
-from ...providers.aws import running, site
+from ...environments import MIRRORS, validate_environments
+from ...models import PROFILE_NANO, DeploymentResult
+from ...config import get_config
+from ...projects import environment_label, own_folder, project_slug, resource_project, terraform_folder
+from ...providers.aws import mirror, running, site
+from ...providers.aws.releases import releases_of
+from ...secrets.external import redact, supplied
+from ...terraform import plans
+from ...terraform.generator import TerraformGenerator
 from ...terraform.runner import TerraformRunner
+from ...terraform.state_backend import backend_file, prepare_state, why_not_this_account
+from ...versions import WORKING_BRANCH, version_of
 from ..context import _emitter_var  # noqa: F401 — re-exported for backward compat
 from ..state import AetherState
 from .health import check_endpoints
@@ -132,12 +139,24 @@ async def execution_node(state: AetherState) -> dict:
     env_results: dict = {}
     all_endpoints: list[str] = []
     errors: list[str] = []
+    versions, approved = state.get("versions") or {}, state.get("approved_plans") or {}
+    before = state.get("deployment_result") if approved else None
+    to_approve: dict[str, dict] = {}
 
     for env in envs:
-        if env == "local":
+        version = versions.get(env)
+        if approved and env not in approved and before and env in before.environments:
+            result = before.environments[env]  # it was deployed while the plan of another was calculated
+        elif env == "local":
             result = await _deploy_local(project_path, analysis, proposal)
+        elif version and env not in approved:
+            with supplied(project_path, proposal, env):
+                result = await _calculate_plan(project_path, proposal, env, version, state)
+            if result.get("success"):
+                to_approve[env] = result["plan"]
         else:
-            result = await _deploy_prod(project_path, analysis, proposal, env)
+            with supplied(project_path, proposal, env):
+                result = await _deploy_prod(project_path, analysis, proposal, env, version, approved.get(env))
 
         env_results[env] = result
         all_endpoints.extend(result.get("endpoints", []))
@@ -145,6 +164,14 @@ async def execution_node(state: AetherState) -> dict:
             errors.append(f"{env}: {result.get('error', 'unknown failure')}")
 
     success = len(errors) == 0
+    if success and to_approve:
+        told = "\n\n".join(f"{plan['summary']}\nPlan {plan['id']}, valid for 24 hours." for plan in to_approve.values())
+        return {
+            "deployment_result": DeploymentResult(environments=env_results, endpoints=all_endpoints, success=False),
+            "plans": to_approve,
+            "current_step": "plan_waiting",
+            "messages": [*state.get("messages", []), {"role": "assistant", "content": told}],
+        }
     endpoint_str = ", ".join(all_endpoints) if all_endpoints else "(none)"
 
     return {
@@ -246,17 +273,31 @@ async def _destroy_environments(project_path: Path, envs: list[str], state: Aeth
 
     This is the only way to destroy anything: the conversation, the CLI and the
     SDK all call it. ``state["destroy_confirmations"]`` maps each environment to
-    the text typed for it; anything but the same name leaves it untouched.
+    the text typed for it; anything but the same name leaves it untouched. The
+    one exception is ``state["closed_branch"]``, the branch of a closed pull
+    request, which only reaches the feature environment of that branch.
     """
     confirmations = state.get("destroy_confirmations") or {}
+    closed = state.get("closed_branch")
     env_results: dict = {}
     errors: list[str] = []
 
     for env in validate_environments(envs):
-        if confirmations.get(env) != env:
+        if closed is not None:
+            if env != "feature" or not re.fullmatch(WORKING_BRANCH, closed):
+                result = {"success": False, "error": "a closed pull request only destroys the feature environment "
+                                                     "of its branch feature/xxx or bugfix/xxx; nothing was destroyed"}
+            else:
+                result = await _destroy_terraform_env(project_path, env, closed)
+        elif confirmations.get(env) != env:
             result = {"success": False, "error": "not confirmed; nothing was destroyed"}
         elif env == "local":
             result = await _destroy_local(project_path)
+        elif env == "integration" and (branch := state.get("destroy_branch")):
+            if branch.startswith("release/") and version_of(branch):
+                result = await _destroy_terraform_env(project_path, env, branch)
+            else:
+                result = {"success": False, "error": f"'{branch}' is not a branch release/X.Y.Z; nothing was destroyed"}
         else:
             result = await _destroy_terraform_env(project_path, env)
 
@@ -330,11 +371,22 @@ def _forget_local_state(project_path: Path) -> None:
         (project_path / ".aetherdeploy" / "terraform" / "local" / name).unlink(missing_ok=True)
 
 
-async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
+async def _destroy_terraform_env(project_path: Path, env: str, branch: str | None = None) -> dict:
     """Runs terraform destroy for a cloud environment."""
     emit = _emitter_var.get()
-    tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+    problem = await asyncio.to_thread(why_not_this_account, project_path, env)
+    if problem:
+        return {"success": False, "error": problem}
+    tf_dir = terraform_folder(project_path, env, branch)
+    if env == "integration" and tf_dir.name == env and not tf_dir.exists():
+        return {"success": False, "error": "each release has its own integration: say which one with "
+                                           "--branch release/X.Y.Z; nothing was destroyed"}
 
+    from_state = not tf_dir.exists() and bool(branch or get_config().state_backend == "remote")
+    if from_state:
+        problem = await asyncio.to_thread(_write_for_destroy, project_path, env, branch, tf_dir)
+        if problem:
+            return {"success": False, "error": problem}
     if not tf_dir.exists():
         return {"success": False, "error": f"No Terraform found at {tf_dir}; nothing was destroyed"}
 
@@ -351,7 +403,10 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
     if not init.ok:
         return {"success": False, "error": _extract_tf_error(init.stderr or init.stdout)}
 
-    problem = await _remove_protection(tf_dir, env, _fwd)
+    if from_state and env != "feature":
+        problem = await asyncio.to_thread(_remove_protection_in_aws, project_path, env, branch, tf_dir)
+    else:
+        problem = await _remove_protection(tf_dir, env, _fwd)
     if problem:
         return {"success": False, "error": problem}
 
@@ -363,14 +418,50 @@ async def _destroy_terraform_env(project_path: Path, env: str) -> dict:
         on_line=_fwd,
     )
     if not destroy.ok:
-        return {"success": False, "error": _extract_tf_error(destroy.stderr or destroy.stdout)}
+        error = _extract_tf_error(destroy.stderr or destroy.stdout)
+        left = _terraform.resources(tf_dir)
+        if left:
+            error += f"\nStill in AWS, and may cost money: {', '.join(left)}"
+        return {"success": False, "error": error}
 
     emit({"type": "progress", "step": f"{env}_destroy_done", "percentage": 100})
     return {"success": True}
 
 
+def _write_for_destroy(project_path: Path, env: str, branch: str | None, tf_dir: Path) -> str | None:
+    """Prepares Terraform on a machine that did not deploy the environment, such as a CI runner."""
+    from ...providers import get_provider
+
+    provider, label = get_provider("aws"), environment_label(project_path, env, branch)
+    backend, files = None, {}
+    if get_config().state_backend == "remote":
+        backend, problem = prepare_state(provider, project_slug(project_path), env, label)
+        if problem:
+            return problem
+        files["backend.hcl"] = backend_file(backend)
+    generator = TerraformGenerator()
+    files["main.tf"] = generator.generate_for_destroy(
+        resource_project(project_path, label), label, provider.region, backend)
+    own_folder(project_path)
+    generator.write(files, tf_dir)
+    return None
+
+
+def _remove_protection_in_aws(project_path: Path, env: str, branch: str | None, tf_dir: Path) -> str | None:
+    """The same as ``_remove_protection`` when only the state is here."""
+    from ...providers import get_provider
+
+    label = environment_label(project_path, env, branch)
+    try:
+        mirror.remove_protection(f"{resource_project(project_path, label)}-{label}",
+                                 get_provider("aws").region, _terraform.resources(tf_dir))
+    except Exception as exc:  # noqa: BLE001 — whatever AWS answers, it is still protected
+        return f"Could not remove the deletion protection of '{env}': {_redact_secrets(str(exc))}"
+    return None
+
+
 async def _remove_protection(tf_dir: Path, env: str, on_line) -> str | None:
-    """Lets AWS delete what prod protects. Only runs once a person has confirmed
+    """Lets AWS delete what prod and its mirrors protect. Only runs once a person has confirmed
     the environment. Returns the error, if any.
 
     It only touches what still exists: aiming at something already deleted would
@@ -379,7 +470,7 @@ async def _remove_protection(tf_dir: Path, env: str, on_line) -> str | None:
     if 'variable "deletion_protection"' not in _read(tf_dir / "main.tf"):
         return None
     protected = [r for r in _terraform.resources(tf_dir) if r in ("aws_rds_cluster.main", "aws_lb.main")]
-    if env != "prod" or not protected:
+    if (env != "prod" and env not in MIRRORS) or not protected:
         return None
     _emitter_var.get()({"type": "message", "role": "assistant", "content": f"Removing the deletion protection of '{env}'..."})
     result = await _terraform.apply_streaming(
@@ -522,10 +613,18 @@ async def _wait_for_app(compose_file: Path, port: int, analysis) -> None:
     raise _LocalDeployError(f"The application {reason}. Its last log lines:\n{logs.stdout or logs.stderr}")
 
 
-async def _deploy_prod(project_path: Path, analysis, proposal, env: str) -> dict:
-    """Deploys with Terraform to the specified environment."""
+async def _deploy_prod(project_path: Path, analysis, proposal, env: str, version=None,
+                       approved: str | None = None) -> dict:
+    """Deploys with Terraform to the specified environment; with ``approved``, exactly that plan."""
     emit = _emitter_var.get()
-    tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+    tf_dir = terraform_folder(project_path, env)
+    about: dict = {}
+    if approved:
+        try:
+            about = await asyncio.to_thread(
+                plans.restore, releases_of(project_path, _region(proposal)).store, approved, env, version, tf_dir)
+        except Exception as exc:  # noqa: BLE001 — a plan that cannot be checked is not applied
+            return {"success": False, "error": _redact_secrets(str(exc))}
     if not tf_dir.exists():
         return {"success": False, "error": f"No Terraform configuration found at {tf_dir}"}
 
@@ -542,21 +641,28 @@ async def _deploy_prod(project_path: Path, analysis, proposal, env: str) -> dict
     if not init.ok:
         return {"success": False, "error": _extract_tf_error(init.stderr or init.stdout)}
 
-    emit({"type": "progress", "step": "tf_plan", "percentage": 78})
-    emit({"type": "message", "role": "assistant", "content": "Calculating change plan (terraform plan)..."})
-    plan = await _terraform.plan_streaming(tf_dir, on_line=_fwd)
-    if not plan.ok:
-        return {"success": False, "error": _extract_tf_error(plan.stderr or plan.stdout)}
+    if not approved:
+        emit({"type": "progress", "step": "tf_plan", "percentage": 78})
+        emit({"type": "message", "role": "assistant", "content": "Calculating change plan (terraform plan)..."})
+        plan = await _terraform.plan_streaming(tf_dir, on_line=_fwd)
+        if not plan.ok:
+            return {"success": False, "error": _extract_tf_error(plan.stderr or plan.stdout)}
 
     emit({"type": "progress", "step": "tf_apply", "percentage": 84})
     emit({"type": "message", "role": "assistant", "content": "Applying infrastructure..."})
-    apply = await _terraform.apply_streaming(tf_dir, auto_approve=True, on_line=_fwd)
-    version = await asyncio.to_thread(_check_version, project_path, tf_dir, proposal, env)
-    if version.get("error") and (apply.ok or version["replaced"]):
-        error = version["error"]
+    if approved:
+        apply = await _terraform.apply_streaming(tf_dir, plan=plans.PLAN_FILE, on_line=_fwd)
+        (tf_dir / plans.PLAN_FILE).unlink(missing_ok=True)  # it may hold secrets
+        if not apply.ok and plans.is_stale(apply.stderr or apply.stdout):
+            return {"success": False, "error": f"'{env}' changed after calculating the plan. Nothing was changed. Calculate another plan."}
+    else:
+        apply = await _terraform.apply_streaming(tf_dir, auto_approve=True, on_line=_fwd)
+    running_now = await asyncio.to_thread(_check_version, project_path, tf_dir, proposal, env)
+    if running_now.get("error") and (apply.ok or running_now["replaced"]):
+        error = running_now["error"]
         if not apply.ok:  # it may have failed before reaching the version
             error += f"\nTerraform: {_extract_tf_error(apply.stderr or apply.stdout)}"
-        return {"success": False, "error": error, "running_image": version["running_image"]}
+        return {"success": False, "error": error, "running_image": running_now["running_image"]}
     if not apply.ok:
         return {"success": False, "error": _extract_tf_error(apply.stderr or apply.stdout)}
 
@@ -564,16 +670,18 @@ async def _deploy_prod(project_path: Path, analysis, proposal, env: str) -> dict
     outputs = _terraform.output(tf_dir).stdout
     endpoints = _extract_endpoints(outputs)
     try:
-        await asyncio.to_thread(_publish_site, project_path, outputs, proposal)
+        package = await asyncio.to_thread(_publish_site, project_path, outputs, proposal, about.get("site"))
     except Exception as exc:  # noqa: BLE001 — whatever AWS answers, the site is not published
         return {"success": False, "error": f"The site could not be uploaded: {_redact_secrets(str(exc))}"}
 
     health = await _run_health_checks(endpoints, analysis, env)
     emit({"type": "progress", "step": "prod_done", "percentage": 100})
     result = {"endpoints": endpoints, "health": _health_to_dict(health)}
-    if version:
-        result["running_image"] = version["running_image"]
-        emit({"type": "message", "role": "assistant", "content": f"Version running in '{env}': {version['running_image']}"})
+    if package:
+        result["site_package"] = package
+    if running_now:
+        result["running_image"] = running_now["running_image"]
+        emit({"type": "message", "role": "assistant", "content": f"Version running in '{env}': {running_now['running_image']}"})
     if not health.ok:
         return {**result, "success": False, "error": f"Post-deploy health checks failed:\n{health.summary()}"}
     return {**result, "success": True}
@@ -592,7 +700,8 @@ def _check_version(project_path: Path, tf_dir: Path, proposal, env: str) -> dict
     if not wanted:
         return {}  # nothing was built: a static site
 
-    name = f"{project_slug(project_path)}-{env}"
+    label = environment_label(project_path, env)
+    name = f"{resource_project(project_path, label)}-{label}"
     try:
         image = running.running_version(name, getattr(proposal, "region", None) or "us-east-1")
     except Exception as exc:  # noqa: BLE001 — not knowing is not a success
@@ -607,23 +716,73 @@ def _check_version(project_path: Path, tf_dir: Path, proposal, env: str) -> dict
     return {"running_image": image, "replaced": True, "error": f"{error}\nIts logs are in CloudWatch: /ecs/{name}"}
 
 
-def _publish_site(project_path: Path, outputs: str, proposal) -> None:
-    """Uploads the files of a static site; does nothing for a server."""
+def _publish_site(project_path: Path, outputs: str, proposal, package: str | None = None) -> str | None:
+    """Uploads the files of a static site; does nothing for a server.
+
+    ``package`` identifies the files that were approved. Without it, the ones here.
+    """
     try:
         values = {name: output.get("value") for name, output in json.loads(outputs).items()}
     except (json.JSONDecodeError, AttributeError):
-        return
+        return None
     if not values.get("s3_bucket"):
-        return
-    uploaded = site.publish(project_path, values["s3_bucket"], values.get("distribution_id"),
-                            getattr(proposal, "region", None) or "us-east-1")
+        return None
+    region = _region(proposal)
+    where = (values["s3_bucket"], values.get("distribution_id"), region)
+    if package:
+        uploaded = site.publish_package(releases_of(project_path, region).store, package, *where)
+    else:
+        uploaded = site.publish(project_path, *where)
     _emitter_var.get()({"type": "message", "role": "assistant", "content": f"{uploaded} files of the site uploaded."})
+    return package
+
+
+def _region(proposal) -> str:
+    return getattr(proposal, "region", None) or "us-east-1"
+
+
+async def _calculate_plan(project_path: Path, proposal, env: str, version, state: AetherState) -> dict:
+    """Calculates the plan of release, hotfix or prod and keeps it for the person to approve."""
+    emit = _emitter_var.get()
+    tf_dir = terraform_folder(project_path, env)
+    if not _terraform.is_available():
+        return {"success": False, "error": "terraform CLI is not available"}
+
+    def _fwd(line: str) -> None:
+        if line.strip():
+            emit({"type": "message", "role": "assistant", "content": _redact_secrets(line)})
+
+    emit({"type": "progress", "step": "tf_init", "percentage": 68})
+    init = await _terraform.init_streaming(tf_dir, on_line=_fwd)
+    if not init.ok:
+        return {"success": False, "error": _extract_tf_error(init.stderr or init.stdout)}
+    emit({"type": "progress", "step": "tf_plan", "percentage": 78})
+    planned = await _terraform.plan_streaming(tf_dir, on_line=_fwd, out=plans.PLAN_FILE)
+    if not planned.ok:
+        return {"success": False, "error": _extract_tf_error(planned.stderr or planned.stdout)}
+    shown = await asyncio.to_thread(_terraform.show_plan, tf_dir, plans.PLAN_FILE)
+    if not shown.ok:
+        return {"success": False, "error": _extract_tf_error(shown.stderr or shown.stdout)}
+
+    cost = (state.get("cost_results") or {}).get(env) or {}
+    monthly = cost.get("total_monthly_cost")
+    said = f"${monthly:.2f}/month" if monthly and not cost.get("skipped_reason") else proposal.total_estimated_cost
+    summary = plans.summary(env, version, plans.changes(shown.stdout), said)
+    about = version.record(env)
+    store = releases_of(project_path, _region(proposal)).store
+    if getattr(getattr(proposal, "metadata", None), "profile", None) == PROFILE_NANO:
+        about["site"] = version.built["site"] if version.built else await asyncio.to_thread(site.save_package, store, project_path)
+    try:
+        name = await asyncio.to_thread(plans.save, store, tf_dir, about)
+    except Exception as exc:  # noqa: BLE001 — without the plan there is nothing to approve
+        return {"success": False, "error": f"The plan could not be saved: {_redact_secrets(str(exc))}"}
+    return {"success": True, "plan": {"id": name, "summary": summary}}
 
 
 async def _terraform_plan_env(project_path: Path, proposal, env: str) -> dict:
     """Initializes Terraform and calculates a plan for the given environment."""
     emit = _emitter_var.get()
-    tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+    tf_dir = terraform_folder(project_path, env)
     if not tf_dir.exists():
         return {"success": False, "error": f"No Terraform configuration found at {tf_dir}"}
 
@@ -766,6 +925,9 @@ def _extract_tf_error(raw: str) -> str:
     """
     raw = _redact_secrets(raw)
     lines = raw.splitlines()
+    if "Error acquiring the state lock" in raw:
+        who = next((line.split("Who:")[1].strip() for line in lines if "Who:" in line), "another run")
+        return f"The environment is busy: {who} is changing it. Nothing was changed; try again when it finishes."
     error_lines = [
         line for line in lines
         if "Error:" in line or line.startswith("│") or line.strip().lower().startswith("error")
@@ -816,7 +978,7 @@ def _summarize_tf_plan(raw: str) -> str:
 
 def _redact_secrets(text: str) -> str:
     """Oculta valores de credenciales conocidos antes de enviarlos al frontend."""
-    redacted = text
+    redacted = redact(text)
     for key in (
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",

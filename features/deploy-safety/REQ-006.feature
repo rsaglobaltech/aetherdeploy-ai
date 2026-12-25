@@ -1,3 +1,4 @@
+@change:fase-3-entornos-y-versiones
 Feature: Todos los canales pasan por los mismos controles
 
   @REQ-006
@@ -29,3 +30,16 @@ Feature: Todos los canales pasan por los mismos controles
     Given una llamada al SDK para desplegar prod sin función de aprobación
     When la propuesta está lista
     Then el despliegue termina sin aplicar cambios
+
+  @REQ-006
+  Scenario: Un pull request pasa los controles sin aprobación
+    Given un pull request de una rama del propio repositorio
+    When se despliega en su entorno feature
+    Then los controles se ejecutan antes de terraform apply
+    And un control que falla impide aplicar los cambios
+
+  @REQ-006
+  Scenario: Integration pasa los controles sin aprobación
+    Given un pull request mezclado en release/1.4.0
+    When se despliega en integration
+    Then los controles se ejecutan antes de terraform apply

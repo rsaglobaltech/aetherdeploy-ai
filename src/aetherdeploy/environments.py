@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-ENVIRONMENTS: tuple[str, ...] = ("local", "feature", "hotfix", "prod")
+ENVIRONMENTS: tuple[str, ...] = ("local", "feature", "integration", "release", "hotfix", "prod")
 
 # Environments that change a real cloud account.
-REAL_ENVIRONMENTS: frozenset[str] = frozenset({"feature", "hotfix", "prod"})
+REAL_ENVIRONMENTS: frozenset[str] = frozenset(ENVIRONMENTS) - {"local"}
+
+# Same infrastructure as prod, with a copy of its data: where a version is validated.
+MIRRORS: frozenset[str] = frozenset({"release", "hotfix"})
 
 # GCP and Azure templates do not produce valid infrastructure yet.
 SUPPORTED_PROVIDERS: frozenset[str] = frozenset({"aws"})

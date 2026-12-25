@@ -16,6 +16,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, StateGraph
 
+from ..environments import MIRRORS
 from ..models import (
     ApplicationTopology,
     ArchitectureProposal,
@@ -29,6 +30,7 @@ from ..models import (
     ServiceSummary,
 )
 from ..observability import traced_node
+from ..versions import Version
 from .checkpoint import AsyncCapableSqliteSaver
 
 # LangGraph 1.x serializa dataclasses en checkpoints con msgpack ext-types.
@@ -46,6 +48,7 @@ _SERDE = JsonPlusSerializer(
         ProposalMetadata,
         ServiceRecommendation,
         ServiceSummary,
+        Version,
     ],
 )
 
@@ -61,8 +64,10 @@ from .nodes import (
     enforced_policy_node,
     generation_node,
     migration_node,
+    plan_approval_node,
     preflight_node,
     promotion_node,
+    record_node,
     proposal_node,
     request_node,
     secrets_node,
@@ -75,8 +80,10 @@ def _route_after_request(state: AetherState) -> Literal["discovery", "__end__"]:
     return "__end__" if state.get("current_step") == "request_rejected" else "discovery"
 
 
-def _route_after_credentials(state: AetherState) -> Literal["generation", "__end__"]:
-    """Generate nothing for a real environment without credentials."""
+def _route_after_credentials(state: AetherState) -> Literal["generation", "execution", "__end__"]:
+    """Generate nothing for a real environment without credentials, nor for a plan that is already approved."""
+    if state.get("current_step") != "credentials_error" and state.get("approved_plans"):
+        return "execution"
     return "__end__" if state.get("current_step") == "credentials_error" else "generation"
 
 
@@ -141,8 +148,14 @@ def _route_after_build(state: AetherState) -> Literal["execution", "__end__"]:
     return "execution"
 
 
-def _route_after_execution(state: AetherState) -> Literal["migration", "__end__"]:
+def _route_after_plan_approval(state: AetherState) -> Literal["execution", "__end__"]:
+    return "execution" if state.get("current_step") == "plan_approved" else "__end__"
+
+
+def _route_after_execution(state: AetherState) -> Literal["plan_approval", "migration", "__end__"]:
     """After execution, run migrations (when deploy succeeded). Plan/destroy bypass."""
+    if state.get("current_step") == "plan_waiting":
+        return "__end__" if state.get("plan_only") else "plan_approval"
     action = state.get("requested_action")
     if action in ("plan", "destroy") or state.get("dry_run"):
         return "__end__"
@@ -152,13 +165,17 @@ def _route_after_execution(state: AetherState) -> Literal["migration", "__end__"
     return "migration"
 
 
-def _route_after_migration(state: AetherState) -> Literal["promotion", "__end__"]:
-    """Promotion only fires for successful feature deploys with successful migrations."""
-    if state.get("current_step") == "migrations_error":
+def _route_after_migration(state: AetherState) -> Literal["record", "__end__"]:
+    return "__end__" if state.get("current_step") == "migrations_error" else "record"
+
+
+def _route_after_record(state: AetherState) -> Literal["promotion", "__end__"]:
+    """Only what was just validated can be promoted: release and hotfix, the mirrors of prod."""
+    if state.get("current_step") == "record_error":
         return "__end__"
     envs = state.get("target_environments") or []
     result = state.get("deployment_result")
-    if "feature" in envs and result and result.success:
+    if MIRRORS & set(envs) and result and result.success:
         return "promotion"
     return "__end__"
 
@@ -199,12 +216,16 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
       request → discovery → analysis → deployable → proposal → [HIL interrupt] → confirmation
         → credentials → generation → secrets → policy → cost → preflight → build
           → execution → migration
-            → (si env=feature y éxito) → [HIL interrupt] → promotion
+            → record → (si env=release o hotfix y éxito) → [HIL interrupt] → promotion
               → (si aprueba) → credentials → … los mismos pasos, con prod
 
-    interrupt_before=["confirmation", "promotion"] implementa dos Human-in-the-Loop:
+    En release, hotfix y prod, execution calcula el plan y se detiene en
+    plan_approval; si la persona lo aprueba, vuelve y aplica ese mismo plan.
+
+    interrupt_before implementa tres Human-in-the-Loop:
     1. Antes de confirmation: el usuario aprueba la propuesta de arquitectura.
-    2. Antes de promotion: el usuario decide si promover de feature a prod.
+    2. Antes de plan_approval: el usuario aprueba el plan exacto.
+    3. Antes de promotion: el usuario decide si promover de release o hotfix a prod.
 
     Parameters
     ----------
@@ -230,7 +251,9 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_node("preflight", traced_node(preflight_node))
     builder.add_node("build", traced_node(build_node))
     builder.add_node("execution", traced_node(execution_node))
+    builder.add_node("plan_approval", traced_node(plan_approval_node))
     builder.add_node("migration", traced_node(migration_node))
+    builder.add_node("record", traced_node(record_node))
     builder.add_node("promotion", traced_node(promotion_node))
 
     builder.set_entry_point("request")
@@ -243,7 +266,7 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_conditional_edges(
         "credentials",
         _route_after_credentials,
-        {"generation": "generation", "__end__": END},
+        {"generation": "generation", "execution": "execution", "__end__": END},
     )
 
     builder.add_conditional_edges(
@@ -299,11 +322,21 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     builder.add_conditional_edges(
         "execution",
         _route_after_execution,
-        {"migration": "migration", "__end__": END},
+        {"plan_approval": "plan_approval", "migration": "migration", "__end__": END},
+    )
+    builder.add_conditional_edges(
+        "plan_approval",
+        _route_after_plan_approval,
+        {"execution": "execution", "__end__": END},
     )
     builder.add_conditional_edges(
         "migration",
         _route_after_migration,
+        {"record": "record", "__end__": END},
+    )
+    builder.add_conditional_edges(
+        "record",
+        _route_after_record,
         {"promotion": "promotion", "__end__": END},
     )
 
@@ -320,5 +353,5 @@ def build_graph(checkpointer: "BaseCheckpointSaver | None" = None):
     saver = checkpointer if checkpointer is not None else MemorySaver(serde=_SERDE)
     return builder.compile(
         checkpointer=saver,
-        interrupt_before=["confirmation", "promotion"],
+        interrupt_before=["confirmation", "plan_approval", "promotion"],
     )

@@ -1,9 +1,9 @@
-"""Production promotion node — second HIL after a feature deployment.
+"""Production promotion node — second HIL after a release or hotfix deployment.
 
 The graph interrupts *before* this node (interrupt_before=["promotion"]) so
 that the caller (CLI or SDK) can ask the user:
 
-    "Your app works in the feature environment.
+    "The version works in its mirror of prod.
      Promote to production? (y/n)"
 
 If the user approves → current_step = "promote_approved" → the graph routes
@@ -29,6 +29,9 @@ async def promotion_node(state: AetherState) -> dict:
         return {
             "current_step": "promote_approved",
             "target_environments": ["prod"],
+            "plans": {},
+            "approved_plans": {},
+            "deployment_result": None,
             "messages": [
                 *state.get("messages", []),
                 {
@@ -49,8 +52,8 @@ async def promotion_node(state: AetherState) -> dict:
             {
                 "role": "assistant",
                 "content": (
-                    "Promotion canceled. The feature environment remains active. "
-                    "Run 'aetherdeploy promote' when you are ready to move to production."
+                    "Promotion canceled. The environment remains active. To publish the version later, "
+                    "merge it into main, create its tag vX.Y.Z there and deploy that tag to prod."
                 ),
             },
         ],

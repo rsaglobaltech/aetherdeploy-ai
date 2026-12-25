@@ -18,7 +18,7 @@ module "vpc" {
   public_subnets  = ["10.0.101.0/24", "10.0.102.0/24"]
 
   enable_nat_gateway = true
-  single_nat_gateway = var.environment != "prod"
+  single_nat_gateway = {{ "false" if like_prod else "true" }}
 
   # Prevent the module from managing default VPC resources.
   # aws_default_network_acl management causes "InvalidNetworkAclID.NotFound"

@@ -17,7 +17,7 @@ from aetherdeploy.providers.aws.provider import AWSProvider
 from aetherdeploy.terraform.generator import TerraformGenerator
 
 from safety.conftest import (  # noqa: F401 — fixtures
-    aws_credentials, controls, isolated, project, talk, terraform,
+    any_branch, aws_credentials, controls, isolated, project, talk, terraform,
 )
 
 PROFILES = ["nano", "micro", "small", "standard", "large", "enterprise"]

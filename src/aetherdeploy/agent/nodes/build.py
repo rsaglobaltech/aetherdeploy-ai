@@ -31,7 +31,7 @@ from ...docker.builder import (
     push_image,
 )
 from ...models import PROFILE_NANO
-from ...projects import project_slug
+from ...projects import project_slug, terraform_folder
 from ..context import _emitter_var
 from ..state import AetherState
 
@@ -59,6 +59,10 @@ async def build_node(state: AetherState) -> dict:
     dry_run = state.get("dry_run", False)
 
     if _is_build_disabled():
+        if any((state.get("versions") or {}).values()):
+            # What runs would be an earlier image, and it would be recorded as this version.
+            error = "AETHER_BUILD_DISABLED is not accepted in release, hotfix or prod: the version must be the one of this code."
+            return {"current_step": "build_error", "errors": [*state.get("errors", []), error]}
         emit({"type": "message", "role": "assistant", "content": "Skipping image build (AETHER_BUILD_DISABLED=1)."})
         return {"current_step": "build_skipped"}
 
@@ -77,6 +81,15 @@ async def build_node(state: AetherState) -> dict:
 
     if getattr(getattr(proposal, "metadata", None), "profile", None) == PROFILE_NANO:
         return {"current_step": "build_skipped"}  # a static site has files, not an image
+
+    prod = (state.get("versions") or {}).get("prod")
+    if prod and prod.built and prod.built.get("image"):
+        image = prod.built["image"]
+        _write_tfvars(project_path, "prod", {"container_image": image, "image_uri": image})
+        emit({"type": "message", "role": "assistant", "content": f"prod receives the image validated as v{prod.number}: {image}"})
+        targets = [env for env in targets if env != "prod"]
+        if not targets:
+            return {"current_step": "build_done"}
 
     dockerfile = detect_dockerfile(project_path)
     if dockerfile is None:
@@ -235,7 +248,7 @@ def _write_tfvars(project_path: Path, env: str, vars: dict[str, str]) -> Path:
     A JSON-encoded tfvars file (``terraform.tfvars.json``) is preferred over
     HCL because it serializes safely without quoting heuristics.
     """
-    tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+    tf_dir = terraform_folder(project_path, env)
     tf_dir.mkdir(parents=True, exist_ok=True)
     target = tf_dir / "terraform.tfvars.json"
 
