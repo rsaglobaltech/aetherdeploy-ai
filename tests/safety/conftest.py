@@ -52,6 +52,7 @@ def isolated(monkeypatch, tmp_path_factory):
     """No real home, credentials, LLM, state bucket or image build."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # what Path.home() reads on Windows
     for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "LOCALSTACK_AUTH_TOKEN",
                 "AETHER_POLICY_DISABLED", "AETHER_ALLOW_POLICY", "AETHER_PERSIST_PATH"):
         monkeypatch.delenv(key, raising=False)
