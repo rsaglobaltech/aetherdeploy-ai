@@ -45,7 +45,7 @@ from .environments import (
     validate_provider,
 )
 from .models import EnvironmentConfig
-from .observability import log_event
+from .observability import log_event, span
 
 ACTIONS = {"/init", "/plan", "/deploy", "/destroy"}
 _CANCEL_WORDS = {"cancel", "cancelar", "cancela", "/cancel"}
@@ -491,11 +491,12 @@ class Conversation:
         """Runs the graph until its next question or its end."""
         token = _emitter_var.set(self.emit)
         try:
-            async for event in self.graph.astream(state_or_none, self.config):
-                log_event("agent.graph.event", graph_event=event)
-                for name, output in event.items():
-                    if not name.startswith("__") and isinstance(output, dict):
-                        self.show(output)
+            with span("deployment"):
+                async for event in self.graph.astream(state_or_none, self.config):
+                    log_event("agent.graph.event", graph_event=event)
+                    for name, output in event.items():
+                        if not name.startswith("__") and isinstance(output, dict):
+                            self.show(output)
         except Exception as exc:  # noqa: BLE001
             log_event("agent.graph.run.error", level="ERROR", error_type=type(exc).__name__, error=str(exc))
             self.fail(f"Internal agent error: {exc}", "internal_error")

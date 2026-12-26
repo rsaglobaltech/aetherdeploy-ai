@@ -83,6 +83,10 @@ data "aws_cloudfront_cache_policy" "none" { name = "Managed-CachingDisabled" }
 # Everything the visitor sent, plus CloudFront-Forwarded-Proto: how they came in.
 data "aws_cloudfront_origin_request_policy" "all" { name = "Managed-AllViewerAndCloudFrontHeaders-2022-06" }
 
+# HSTS, no framing by other sites, no guessing of types. What the application already sends wins,
+# except X-Content-Type-Options.
+data "aws_cloudfront_response_headers_policy" "security" { name = "Managed-SecurityHeadersPolicy" }
+
 resource "aws_cloudfront_distribution" "app" {
   enabled = true
   comment = "${var.project_name}-${var.environment}"
@@ -101,6 +105,8 @@ resource "aws_cloudfront_distribution" "app" {
     compress                 = true
     cache_policy_id          = data.aws_cloudfront_cache_policy.none.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all.id
+
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
   }
 
   restrictions {

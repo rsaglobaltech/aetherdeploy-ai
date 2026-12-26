@@ -9,6 +9,7 @@ import jinja2
 
 from ..environments import MIRRORS
 from ..models import ArchitectureProposal
+from ..providers.aws.services import REPLICATED_CACHE
 from ..secrets.detector import SecretSpec
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -32,13 +33,14 @@ class AppRuntime:
     health_path: str = "/"
 
 
-def missing_services(proposal: ArchitectureProposal, main_tf: str) -> list[str]:
+def missing_services(proposal: ArchitectureProposal, main_tf: str, env: str = "prod") -> list[str]:
     """Proposed resources that the generated Terraform would not create."""
+    watched = env == "prod" or env in MIRRORS
     created = set(re.findall(r'^resource "(\w+)"', main_tf, re.MULTILINE))
     if 'module "vpc"' in main_tf:
         created.add("aws_vpc")
     return [s.terraform_resource for s in proposal.services
-            if s.terraform_resource and s.terraform_resource not in created]
+            if (watched or s.purpose != "monitoring") and s.terraform_resource and s.terraform_resource not in created]
 
 
 class TerraformGenerator:
@@ -76,7 +78,6 @@ class TerraformGenerator:
         """
         service_names = {svc.purpose for svc in proposal.services}
         compute_svc = next((s for s in proposal.services if s.purpose == "compute"), None)
-        by_purpose = {svc.purpose: svc.terraform_resource for svc in proposal.services}
 
         ctx = {
             "proposal": proposal,
@@ -95,7 +96,7 @@ class TerraformGenerator:
             "exposed_port": app.port,  # GCP and Azure templates
             "compute_resource": compute_svc.terraform_resource if compute_svc else "",
             "has_service": lambda purpose: purpose in service_names,
-            "resource_for": by_purpose.get,
+            "replicated_cache": any(s.service_name == REPLICATED_CACHE for s in proposal.services),
         }
 
         # Determine which template to use based on metadata profile

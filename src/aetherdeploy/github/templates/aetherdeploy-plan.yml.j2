@@ -43,6 +43,7 @@ jobs:
       - name: Calculate the plan
         env:
           AETHER_STATE_BACKEND: remote
+          [[ alert_email ]]: ${{ secrets.[[ alert_email ]] }}
 [[ keys(["release", "hotfix", "prod"]) ]]
         run: aetherdeploy deploy "calculate the plan" --env "$TARGET" --plan-only --non-interactive --result-file "$RUNNER_TEMP/result.json"
       - name: Show the plan and how to apply it

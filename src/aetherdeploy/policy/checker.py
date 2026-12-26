@@ -13,8 +13,12 @@ deterministically — not on every Checkov medium.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Literal
@@ -141,6 +145,34 @@ def _binary_available(name: str) -> bool:
     return shutil.which(name) is not None
 
 
+# Comments that make a scanner skip a check.
+_SKIPS = re.compile(r"(checkov|bridgecrew|cortex|tfsec|trivy)(:\s*)(skip|ignore)", re.IGNORECASE)
+
+
+@contextmanager
+def _only_the_infrastructure(tf_dir: Path):
+    """A copy without what could hide findings: the configuration of a scanner or its comments.
+
+    Whatever is accepted has its reason and its date in the exceptions of the
+    project. A ``.checkov.yaml`` next to the code would skip anything in silence.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        # Resolved: Checkov skips what hangs from a link, as /var does on macOS.
+        copy = Path(folder).resolve() / "infrastructure"
+        copy.mkdir()
+        for path in tf_dir.iterdir():
+            if path.is_file() and path.name.endswith((".tf", ".tf.json", ".tfvars", ".tfvars.json")):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                (copy / path.name).write_text(_SKIPS.sub(r"\1 \3", text), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CKV_", "CHECKOV_", "TFSEC_"))}
+        yield copy, env
+
+
+def _personal_configuration() -> str | None:
+    """A configuration of Checkov in the home folder, which it always reads."""
+    return next((str(path) for name in (".checkov.yaml", ".checkov.yml") if (path := Path.home() / name).exists()), None)
+
+
 def run_checkov(tf_dir: Path, timeout_s: int = 90) -> PolicyReport:
     """Runs Checkov against ``tf_dir`` and returns a normalized report.
 
@@ -152,14 +184,20 @@ def run_checkov(tf_dir: Path, timeout_s: int = 90) -> PolicyReport:
     if not _binary_available("checkov"):
         report.tools_skipped["checkov"] = "binary not found on PATH"
         return report
+    if personal := _personal_configuration():
+        report.raw_failures.append(f"checkov: {personal} could hide findings; move it away")
+        return report
 
     try:
-        proc = subprocess.run(
-            ["checkov", "-d", str(tf_dir), "--quiet", "--output", "json", "--soft-fail"],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
+        with _only_the_infrastructure(tf_dir) as (folder, env):
+            proc = subprocess.run(
+                ["checkov", "-d", str(folder), "--quiet", "--output", "json", "--soft-fail"],
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
     except subprocess.TimeoutExpired:
         report.tools_skipped["checkov"] = "timed out"
         return report
@@ -221,12 +259,15 @@ def run_tfsec(tf_dir: Path, timeout_s: int = 60) -> PolicyReport:
         return report
 
     try:
-        proc = subprocess.run(
-            ["tfsec", str(tf_dir), "--format", "json", "--soft-fail", "--no-colour"],
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
+        with _only_the_infrastructure(tf_dir) as (folder, env):
+            proc = subprocess.run(
+                ["tfsec", str(folder), "--format", "json", "--soft-fail", "--no-colour"],
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
     except subprocess.TimeoutExpired:
         report.tools_skipped["tfsec"] = "timed out"
         return report

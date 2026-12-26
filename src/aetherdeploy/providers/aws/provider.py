@@ -10,8 +10,9 @@ from ...models import (
     PROFILE_NANO, PROFILE_MICRO, PROFILE_SMALL,
     PROFILE_STANDARD, PROFILE_LARGE, PROFILE_ENTERPRISE,
 )
+from ...environments import MIRRORS
 from ..base import CloudProvider
-from .services import COMPUTE_MATRIX, NETWORKING, STORAGE_MATRIX, cost_range, find_option
+from .services import COMPUTE_MATRIX, MONITORING, NETWORKING, REPLICATED_CACHE, STORAGE_MATRIX, cost_range, find_option
 
 
 class AWSProvider(CloudProvider):
@@ -35,6 +36,10 @@ class AWSProvider(CloudProvider):
     @staticmethod
     def _priced(proposal: ArchitectureProposal) -> ArchitectureProposal:
         """Fills every cost from the catalog, the only place that holds them."""
+        if any(env == "prod" or env in MIRRORS for env in proposal.environments):
+            proposal.services.append(ServiceRecommendation(
+                service_name=MONITORING, purpose="monitoring", terraform_resource="aws_cloudwatch_dashboard",
+                justification="Tells you when prod fails, and shows how it is"))
         low = high = 0
         for service in proposal.services:
             option = find_option(service.purpose, service.service_name)
@@ -246,7 +251,7 @@ class AWSProvider(CloudProvider):
                 service_name="ElastiCache Redis",
                 purpose="cache",
                 justification="Redis cache detected in the project",
-                terraform_resource="aws_elasticache_cluster",
+                terraform_resource="aws_elasticache_replication_group",
             ))
         return ArchitectureProposal(
             provider="aws",
@@ -296,7 +301,7 @@ class AWSProvider(CloudProvider):
                 service_name="ElastiCache Redis",
                 purpose="cache",
                 justification="Redis cache detected in the project",
-                terraform_resource="aws_elasticache_cluster",
+                terraform_resource="aws_elasticache_replication_group",
             ))
         if "has-queue" in hints:
             services.append(ServiceRecommendation(
@@ -352,7 +357,7 @@ class AWSProvider(CloudProvider):
             ))
         if "has-cache" in hints:
             services.append(ServiceRecommendation(
-                service_name="ElastiCache Redis (replicated)",
+                service_name=REPLICATED_CACHE,
                 purpose="cache",
                 justification="Distributed cache for sessions and intermediate results",
                 terraform_resource="aws_elasticache_replication_group",

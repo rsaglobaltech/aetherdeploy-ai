@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: A prod llega la versión validada
 
   @REQ-028

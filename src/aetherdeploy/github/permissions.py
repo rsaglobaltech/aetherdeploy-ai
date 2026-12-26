@@ -15,7 +15,7 @@ WITH_PLAN = ("release", "hotfix", "prod")
 
 _DESCRIBE = [
     "application-autoscaling:Describe*", "application-autoscaling:ListTagsForResource",
-    "cloudfront:Get*", "cloudfront:List*", "ec2:Describe*", "ec2:GetManagedPrefixListEntries",
+    "cloudfront:Get*", "cloudfront:List*", "cloudwatch:DescribeAlarms", "ec2:Describe*", "ec2:GetManagedPrefixListEntries",
     "ecs:Describe*", "ecs:List*", "elasticache:Describe*", "elasticache:ListTagsForResource",
     "elasticloadbalancing:Describe*", "logs:DescribeLogGroups", "logs:ListTagsForResource",
     "rds:Describe*", "rds:ListTagsForResource", "servicequotas:Get*", "servicequotas:List*",
@@ -68,6 +68,14 @@ class Scope:
     def secrets(self) -> str:
         return self.arn("secretsmanager", f"secret:{self.project}/{self.label}/*")
 
+    @property
+    def alarms(self) -> list[str]:
+        # Those of CloudFront are always in us-east-1.
+        regions = sorted({self.region, "us-east-1"})
+        return [f"arn:aws:cloudwatch::{self.account}:dashboard/{self.name}",
+                *(f"arn:aws:cloudwatch:{r}:{self.account}:alarm:{self.name}-*" for r in regions),
+                *(f"arn:aws:sns:{r}:{self.account}:{self.name}-alerts" for r in regions)]
+
     def arn(self, service: str, resource: str, region: bool = True) -> str:
         return f"arn:aws:{service}:{self.region if region else ''}:{self.account}:{resource}"
 
@@ -94,6 +102,9 @@ def _reading(at: Scope) -> list[dict]:
             "secretsmanager:GetSecretValue", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:ListQueueTags",
         ], [at.arn("iam", f"role/{at.name}-*", region=False), at.secrets, at.arn("sqs", f"{at.name}*")]),
         _allow("ReadSite", ["s3:GetBucket*", "s3:Get*Configuration", "s3:ListBucket"], f"arn:aws:s3:::{at.name}-site-{at.account}"),
+        _allow("ReadAlarms", ["cloudwatch:GetDashboard", "cloudwatch:ListTagsForResource", "sns:GetSubscriptionAttributes",
+                              "sns:GetTopicAttributes", "sns:ListTagsForResource"],
+               at.alarms) if at.env in WITH_PLAN else None,
         _allow("ReadStore", ["s3:GetBucketPublicAccessBlock", "s3:GetBucketVersioning", "s3:GetEncryptionConfiguration",
                              "s3:ListBucket"], f"arn:aws:s3:::{at.bucket}"),
         _allow("ReadRecords", "s3:GetObject", at.store(f"{at.label}/*", f"plans/{at.env}/*", "releases/*", "sites/*")),
@@ -111,13 +122,22 @@ def _images(at: Scope) -> list[dict]:
     ]
 
 
+def _reading_images(at: Scope) -> list[dict]:
+    """To check again, before publishing it, the image that release or hotfix validated."""
+    return [
+        _allow("ImageLogin", "ecr:GetAuthorizationToken", "*"),
+        _allow("ReadImage", ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+               [at.arn("ecr", f"repository/{at.slug}/{env}") for env in ("release", "hotfix")]),
+    ]
+
+
 def plan_policy(at: Scope) -> dict:
     """Calculates a plan and keeps it. It cannot change the environment."""
     builds = at.env != "prod"  # prod receives what release or hotfix built
     return _policy(
         *_reading(at),
         _allow("KeepPlan", "s3:PutObject", at.store(f"plans/{at.env}/*", *(["sites/*"] if builds else []))),
-        *(_images(at) if builds else []),
+        *(_images(at) if builds else _reading_images(at)),
     )
 
 
@@ -147,6 +167,11 @@ def deploy_policy(at: Scope) -> dict:
         # SetWebACL does nothing without the permission of "Firewall" on the same balancer.
         _allow("Untagged", ["cloudfront:CreateDistribution", "cloudfront:CreateOriginAccessControl",
                             "cloudfront:DeleteOriginAccessControl", "elasticloadbalancing:SetWebACL"], "*"),
+        *([
+            _allow("Alarms", ["cloudwatch:DeleteAlarms", "cloudwatch:DeleteDashboards", "cloudwatch:PutDashboard", "cloudwatch:PutMetricAlarm",
+                              "cloudwatch:TagResource", "cloudwatch:UntagResource", "sns:CreateTopic", "sns:DeleteTopic",
+                              "sns:SetTopicAttributes", "sns:Subscribe", "sns:TagResource", "sns:Unsubscribe", "sns:UntagResource"], at.alarms),
+        ] if at.env in WITH_PLAN else []),
         _allow("FirewallRules", ["ec2:AuthorizeSecurityGroup*", "ec2:RevokeSecurityGroup*"], at.arn("ec2", "security-group-rule/*")),
         _allow("ManageNamed", ["ecs:*", "elasticache:*", "logs:*", "rds:*", "s3:*", "secretsmanager:*", "sqs:*", "wafv2:*"], [
             at.arn("ecs", f"cluster/{at.name}"), at.arn("ecs", f"service/{at.name}/*"), at.arn("ecs", f"task-definition/{at.name}:*"),

@@ -231,6 +231,20 @@ Every real environment needs, in this order: your approval, AWS credentials, sec
 [Checkov](https://www.checkov.io) must be installed (`pip install checkov`); without a scanner the deployment stops.
 Rule `CKV_AWS_260` (port 80 open to the internet) always blocks; no template opens it.
 
+[Grype](https://github.com/anchore/grype#installation) must be installed too, if the project has a server. The image is checked
+before it is published, and the validated one again before it reaches prod. A critical or high vulnerability that already has a
+fix stops the deployment; those without a fix are counted in the result. The first check downloads a database that takes about
+4 GB of disk.
+
+To accept a risk for a while, write it in `.github/aetherdeploy/exceptions.json`, with its reason and a date at most 30 days away:
+
+```json
+[{"rule": "CVE-2026-12345", "reason": "The fix breaks the login; update planned for sprint 12", "until": "2027-01-20"}]
+```
+
+`rule` is a vulnerability or a rule of Checkov. The plan and the result show every exception they use. There is no other way:
+`AETHER_ALLOW_POLICY`, a `.checkov.yaml`, a `.grype.yaml` and skip comments have no effect in a real environment.
+
 The project also needs:
 
 - **One application.** A project with several (services built by Compose, or folders without a root Dockerfile) is refused.
@@ -271,6 +285,13 @@ With `--non-interactive` it never asks: when a decision is missing, it ends with
 - **Database:** `DATABASE_URL`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. The password lives in
   Secrets Manager, never in Terraform's state. A cache gives `REDIS_URL`, and a queue, `QUEUE_URL`.
 - **Logs:** CloudWatch, `/ecs/<project>-<environment>`; 30 days in `prod` and 7 elsewhere.
+- **Alarms and dashboard:** `prod`, `release` and `hotfix` have alarms for errors, slow answers, no copy answering, and the
+  database, cache and failed messages when the project has them. The result gives the address of their CloudWatch dashboard.
+- **Who is told:** only `prod` sends emails, to `AETHER_ALERT_EMAIL`; without it, `prod` is not deployed. AWS first sends that
+  address an email to confirm: until somebody accepts it, no alert arrives. The address is not written in the project nor in the
+  logs, but it is kept in the Terraform state and in saved plans.
+- **A version that gives errors:** after starting it, ECS watches the errors for 5 more minutes. If the alarm goes off, it puts the
+  previous version back and the deployment ends with an error.
 - **Rollback:** a version that does not become healthy gives way to the previous one, and the deployment ends with an
   error. Database migrations are not undone.
 
@@ -412,7 +433,8 @@ All settings are prefixed with `AETHER_` and can be set in `.env` or as environm
 | `AETHER_STATE_BACKEND` | `remote` | Where Terraform's state lives: `remote` (S3) or `local` (this folder) |
 | `AETHER_TERRAFORM_BINARY` | `terraform` | Path to the Terraform binary |
 | `AETHER_OTEL_ENABLED` | `false` | Enable OpenTelemetry tracing |
-| `AETHER_OTEL_ENDPOINT` | `http://localhost:4317` | OTLP gRPC endpoint |
+| `AETHER_OTEL_ENDPOINT` | `http://localhost:4317` | Where traces go: OTLP over gRPC, or over HTTP when the address has a path |
+| `AETHER_ALERT_EMAIL` | — | Who is told when `prod` fails. Environment only, never `.env` |
 
 ---
 
@@ -488,8 +510,12 @@ Enable OpenTelemetry to forward spans to Langfuse, Jaeger, or any OTLP-compatibl
 
 ```ini
 AETHER_OTEL_ENABLED=true
-AETHER_OTEL_ENDPOINT=https://api.langfuse.com/otlp/v1/traces
+AETHER_OTEL_ENDPOINT=https://cloud.langfuse.com/api/public/otel/v1/traces
 ```
+
+It needs `pip install "aetherdeploy[otel]"`, and says so when it is missing. Each deployment is one trace with its steps, without
+the keys of the environment. Credentials of the destination go in the standard `OTEL_EXPORTER_OTLP_HEADERS`. A destination that does
+not answer never fails a deployment. The Python SDK does not start the traces: it uses the ones of your application.
 
 ---
 

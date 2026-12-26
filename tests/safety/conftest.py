@@ -79,6 +79,7 @@ def isolated(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("AETHER_LLM_BACKEND", "ollama")
     monkeypatch.setenv("AETHER_LLM_WAIT_FOREVER", "false")
     monkeypatch.setenv("AETHER_STATE_BACKEND", "local")
+    monkeypatch.setenv("AETHER_ALERT_EMAIL", "team@example.com")  # prod needs it: REQ-038
     monkeypatch.setenv("AETHER_LOG_FILE", str(home / "agent.jsonl"))
     monkeypatch.setattr("aetherdeploy.cli._hydrate_environment", lambda: None)
     monkeypatch.setattr(config_mod, "_config", None)

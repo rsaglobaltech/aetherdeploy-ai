@@ -679,6 +679,9 @@ async def _deploy_prod(project_path: Path, analysis, proposal, env: str, version
     result = {"endpoints": endpoints, "health": _health_to_dict(health)}
     if package:
         result["site_package"] = package
+    if dashboard := _output_value(outputs, "dashboard_url"):
+        result["dashboard"] = dashboard
+        emit({"type": "message", "role": "assistant", "content": f"Dashboard of '{env}': {dashboard}"})
     if running_now:
         result["running_image"] = running_now["running_image"]
         emit({"type": "message", "role": "assistant", "content": f"Version running in '{env}': {running_now['running_image']}"})
@@ -741,6 +744,18 @@ def _region(proposal) -> str:
     return getattr(proposal, "region", None) or "us-east-1"
 
 
+def risks_of(state: AetherState, env: str) -> dict:
+    """What a person accepted for ``env``, and the serious vulnerabilities nobody has fixed yet."""
+    image = (state.get("image_builds") or {}).get(env) or {}
+    policy = (state.get("policy_results") or {}).get(env) or {}
+    accepted = [*policy.get("exceptions", []), *image.get("exceptions", [])]
+    pending = image.get("pending_vulnerabilities")
+    told = [f"Accepted until {one['until']}: {one['rule']}. {one['reason']}" for one in accepted]
+    if pending:
+        told.append(f"Serious vulnerabilities still without a fix: {pending}")
+    return {"exceptions": accepted, "pending_vulnerabilities": pending, "told": told}
+
+
 async def _calculate_plan(project_path: Path, proposal, env: str, version, state: AetherState) -> dict:
     """Calculates the plan of release, hotfix or prod and keeps it for the person to approve."""
     emit = _emitter_var.get()
@@ -767,7 +782,7 @@ async def _calculate_plan(project_path: Path, proposal, env: str, version, state
     cost = (state.get("cost_results") or {}).get(env) or {}
     monthly = cost.get("total_monthly_cost")
     said = f"${monthly:.2f}/month" if monthly and not cost.get("skipped_reason") else proposal.total_estimated_cost
-    summary = plans.summary(env, version, plans.changes(shown.stdout), said)
+    summary = plans.summary(env, version, plans.changes(shown.stdout), said, risks_of(state, env)["told"])
     about = version.record(env)
     store = releases_of(project_path, _region(proposal)).store
     if getattr(getattr(proposal, "metadata", None), "profile", None) == PROFILE_NANO:
@@ -840,6 +855,13 @@ def _sanitize_branch(branch: str) -> str:
     """Convierte 'feature/user-auth' → 'userauth' (válido para Terraform workspace)."""
     sanitized = re.sub(r"[^a-zA-Z0-9]", "", branch.split("/")[-1])
     return sanitized[:20] or "feat"
+
+
+def _output_value(terraform_output: str, name: str) -> str | None:
+    try:
+        return json.loads(terraform_output).get(name, {}).get("value")
+    except (json.JSONDecodeError, AttributeError):
+        return None
 
 
 def _extract_endpoints(terraform_output: str) -> list[str]:

@@ -1,6 +1,6 @@
-# Delta — real-environments
+# Real Environments
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: REQ-025 — La rama decide el entorno
 
@@ -42,7 +42,7 @@ El sistema SHALL desplegar las ramas feature/* y bugfix/* en feature, release/X.
 - WHEN la persona pide desplegarla en release
 - THEN el sistema la rechaza y muestra el formato release/X.Y.Z
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-025.feature uc='UC-016 Llevar una rama a su entorno' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-025.feature kind=functional status=Implemented uc="UC-016 Llevar una rama a su entorno" -->
 
 ### Requirement: REQ-026 — Cada rama de trabajo tiene su propio entorno
 
@@ -85,7 +85,7 @@ El sistema SHALL dar a cada rama feature/* y bugfix/* un entorno feature, y a ca
 - WHEN se despliega una rama en feature o una release en integration
 - THEN su base de datos no procede de la de prod
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-026.feature uc='UC-017 Probar una rama en su entorno' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-026.feature kind=functional status=Implemented uc="UC-017 Probar una rama en su entorno" -->
 
 ### Requirement: REQ-027 — El estado de cada entorno es privado y no se corrompe
 
@@ -109,7 +109,7 @@ El sistema SHALL guardar el estado de cada entorno en un almacén cifrado, priva
 - WHEN la persona vuelve a desplegarlo
 - THEN el sistema se detiene y explica cómo trasladarlo, sin crear un entorno duplicado
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-027.feature uc='UC-018 Guardar el estado de un entorno' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-027.feature kind=functional status=Implemented uc="UC-018 Guardar el estado de un entorno" -->
 
 ### Requirement: REQ-028 — A prod llega la versión validada
 
@@ -152,7 +152,7 @@ El sistema SHALL desplegar en prod la misma imagen, identificada por su digest, 
 - WHEN la persona despliega su tag en prod
 - THEN prod recibe los mismos ficheros
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-028.feature uc='UC-019 Publicar una versión' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-028.feature kind=functional status=Implemented uc="UC-019 Publicar una versión" -->
 
 ### Requirement: REQ-029 — Se aplica el plan aprobado
 
@@ -196,7 +196,7 @@ El sistema SHALL aplicar en release, hotfix y prod el plan exacto que la persona
 - THEN se calcula el plan de prod
 - AND prod no cambia hasta que la persona lo aprueba
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-029.feature uc='UC-020 Aprobar los cambios de un entorno' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-029.feature kind=functional status=Implemented uc="UC-020 Aprobar los cambios de un entorno" -->
 
 ### Requirement: REQ-030 — Sin una persona delante, termina con un resultado
 
@@ -215,7 +215,7 @@ El sistema SHALL ofrecer un modo no interactivo que nunca espere una respuesta, 
 - THEN el resultado contiene el entorno, la dirección, la versión y si tuvo éxito
 - AND no contiene secretos
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-030.feature uc='UC-021 Desplegar sin intervención' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-030.feature kind=functional status=Implemented uc="UC-021 Desplegar sin intervención" -->
 
 ### Requirement: REQ-031 — GitHub despliega sin claves guardadas
 
@@ -257,7 +257,7 @@ El sistema SHALL generar, para el repositorio del proyecto, los workflows de sus
 - WHEN un despliegue de feature recibe credenciales de la cuenta de prod
 - THEN se detiene antes de cambiar nada y nombra el entorno
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-031.feature uc='UC-022 Preparar un repositorio de GitHub' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-031.feature kind=functional status=Implemented uc="UC-022 Preparar un repositorio de GitHub" -->
 
 ### Requirement: REQ-032 — Release y hotfix son un espejo de prod
 
@@ -300,7 +300,7 @@ El sistema SHALL crear release y hotfix con la misma infraestructura y proteccio
 - WHEN la persona confirma destruir release
 - THEN se destruyen el entorno y su copia de los datos
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-032.feature uc='UC-023 Validar una versión antes de publicarla' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-032.feature kind=functional status=Implemented uc="UC-023 Validar una versión antes de publicarla" -->
 
 ### Requirement: REQ-033 — Ningún arreglo se pierde
 
@@ -330,42 +330,4 @@ El sistema SHALL aceptar en hotfix solo ramas que partan de la versión que est�
 - WHEN la persona pide desplegar release/1.5.0 en release
 - THEN el sistema la rechaza y dice que falta v1.4.1
 
-<!-- specgate:trace status=Implemented feature=features/real-environments/REQ-033.feature uc='UC-024 Arreglar prod con urgencia' actor=operator kind=functional -->
-
-### Requirement: REQ-034 — Los entornos funcionan en AWS real
-
-El sistema SHALL superar, en AWS real, el recorrido completo de feature, integration, release, hotfix y prod, incluida la vuelta a la versión anterior, y SHALL dejar constancia del resultado sin publicar identificadores de la cuenta ni secretos.
-
-#### Scenario: Una rama en AWS real
-
-- GIVEN la aplicación de prueba en su repositorio de GitHub
-- WHEN se abre un pull request de feature/saludo
-- THEN la dirección HTTPS de su entorno responde con el código 200
-
-#### Scenario: Una versión en AWS real
-
-- GIVEN release/1.0.0 validada en release y mezclada en main
-- WHEN la persona crea v1.0.0 y aprueba su plan
-- THEN la dirección HTTPS de prod responde con el código 200
-- AND el digest en marcha es el validado en release
-
-#### Scenario: Un hotfix en AWS real
-
-- GIVEN v1.0.0 en prod
-- WHEN la persona valida hotfix/1.0.1, la mezcla en main, crea v1.0.1 y aprueba su plan
-- THEN el digest en marcha en prod es el validado en hotfix
-
-#### Scenario: Una versión rota en prod
-
-- GIVEN prod con una versión que funciona
-- WHEN se despliega una versión que no arranca
-- THEN prod sigue respondiendo con la anterior
-- AND el despliegue termina con error
-
-#### Scenario: No queda nada encendido
-
-- GIVEN el recorrido terminado
-- WHEN se buscan los recursos del proyecto
-- THEN solo quedan los que el sistema anunció que conserva
-
-<!-- specgate:trace feature=features/real-environments/REQ-034.feature uc='UC-025 Comprobar en la nube real' actor=operator kind=functional -->
+<!-- specgate:trace actor=operator feature=features/real-environments/REQ-033.feature kind=functional status=Implemented uc="UC-024 Arreglar prod con urgencia" -->

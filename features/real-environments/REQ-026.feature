@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Cada rama de trabajo tiene su propio entorno
 
   @REQ-026

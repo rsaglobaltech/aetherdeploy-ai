@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Todos los canales pasan por los mismos controles
 
   @REQ-006

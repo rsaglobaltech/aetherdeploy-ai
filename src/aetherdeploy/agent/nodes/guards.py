@@ -16,8 +16,9 @@ from ...environments import (
     validate_environments,
     validate_provider,
 )
+from ...policy import exceptions
 from ...providers.aws.releases import releases_of
-from ...secrets.external import why_not_supplied
+from ...secrets.external import why_nobody_is_told, why_not_supplied
 from ...terraform.state_backend import why_not_this_account
 from ...versions import why_not_from_here, why_not_this_version
 from ..context import _emitter_var
@@ -117,6 +118,10 @@ async def credentials_node(state: AetherState) -> dict:
         if problem:
             return _stop(state, "credentials_error", problem)
         project, proposal = Path(state.get("project_path") or "."), state.get("architecture_proposal")
+        for env in _real_environments(state):
+            problem = why_nobody_is_told(env) if not state.get("approved_plans") else None  # an approved plan has it
+            if problem:
+                return _stop(state, "credentials_error", problem)
         for env in versions:
             problem = why_not_supplied(project, proposal, env)
             if problem:
@@ -127,7 +132,14 @@ async def credentials_node(state: AetherState) -> dict:
 
 async def enforced_policy_node(state: AetherState) -> dict:
     """Runs the policy gate and refuses a real deployment it did not really check."""
-    result = await policy_node(state)
+    accepted = exceptions.load(Path(state.get("project_path") or "."))
+    deploying = _action(state) == "deploy" and not state.get("dry_run") and _real_environments(state)
+    if deploying and accepted.problem:
+        return _stop(state, "policy_error", accepted.problem)
+    result = await policy_node(state, accepted=[one.rule for one in accepted.valid.values()])
+    for checked in result.get("policy_results", {}).values():
+        used = {rule.upper() for rule in checked.get("overrides_applied", [])}
+        checked["exceptions"] = [one.to_dict() for rule, one in accepted.valid.items() if rule in used]
     if _action(state) != "deploy":
         # A plan applies nothing: findings are shown and the plan goes on.
         return {**result, "current_step": "policy_reported", "errors": state.get("errors", [])}
@@ -140,7 +152,7 @@ async def enforced_policy_node(state: AetherState) -> dict:
         if problem:
             problems.append(f"{env}: {problem}")
     if not problems:
-        return result
+        return _explain(result, accepted, state)
 
     # Built from the incoming errors: the gate's own hint suggests an
     # allow-list, which does not help here.
@@ -148,6 +160,19 @@ async def enforced_policy_node(state: AetherState) -> dict:
     _emitter_var.get()({"type": "progress", "step": "policy_blocked", "percentage": 100})
     messages = result.get("messages", state.get("messages", []))
     return {**_stop({**state, "errors": state.get("errors", []), "messages": messages}, "policy_error", error), "policy_results": result.get("policy_results", {})}
+
+
+def _explain(result: dict, accepted: exceptions.Exceptions, state: AetherState) -> dict:
+    """Says why something that used to be accepted blocks now."""
+    if result.get("current_step") != "policy_error":
+        return result
+    blocking = {finding["rule_id"] for its in result.get("policy_results", {}).values() for finding in its.get("blocked_by", [])}
+    why = [f"The exception for {one.rule} expired on {one.until}." for rule, one in accepted.expired.items() if rule in {b.upper() for b in blocking}]
+    if os.environ.get("AETHER_ALLOW_POLICY"):
+        why.append("AETHER_ALLOW_POLICY is not accepted in a real environment.")
+    if not why:
+        return result
+    return {**result, "errors": [*result["errors"][:-1], f"{result['errors'][-1]} {' '.join(why)}"]}
 
 
 def _unchecked(result: dict | None) -> str | None:

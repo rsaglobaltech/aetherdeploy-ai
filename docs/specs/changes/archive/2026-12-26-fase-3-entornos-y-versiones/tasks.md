@@ -21,4 +21,3 @@
 - [x] 2.9 REQ-033 — ningún arreglo se pierde
 - [x] 2.10 REQ-031 — workflows y permisos sin claves
 - [x] 2.11 REQ-002 y REQ-006 — excepciones de feature e integration
-- [ ] 2.12 REQ-034 — recorrido en AWS real, con permiso previo de la persona para crear recursos

@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Release y hotfix son un espejo de prod
 
   @REQ-032

@@ -32,4 +32,3 @@ es exactamente lo que se probó. Además, lo aprobado se recalcula al aplicarlo.
 - AC-8: Los datos de clientes solo están donde tienen la protección de prod.
 - AC-9: Validar una versión no afecta a los clientes ni a servicios externos.
 - AC-10: Un arreglo publicado no desaparece en la versión siguiente.
-- AC-11: Los entornos se han probado en la nube real.

@@ -6,4 +6,3 @@
 | Q2 | ¿Cuántas cuentas de AWS se usan? | REQ-031 | Dos; una sola | Dos: feature e integration en una; release, hotfix y prod en la otra. | reviewed |
 | Q3 | ¿Qué despliegues no piden aprobación? | REQ-002, REQ-006, REQ-026 | Solo feature e integration; ninguno | Feature e integration. Integration se actualiza con cada mezcla en su release. El entorno feature se destruye al cerrar su pull request. Release, hotfix y prod piden aprobación. | reviewed |
 | Q4 | ¿Qué datos tiene cada entorno? | REQ-026, REQ-032 | Vacíos; copia de prod | Feature e integration, datos de prueba. Release y hotfix son un espejo de prod con una copia temporal protegida. | reviewed |
-| Q5 | ¿Con qué proyecto se prueba en AWS real? | REQ-034 | Una aplicación pequeña de ejemplo; un proyecto existente | Una aplicación pequeña de ejemplo en un repositorio nuevo, destruida al terminar y con permiso previo antes de crear recursos. | reviewed |

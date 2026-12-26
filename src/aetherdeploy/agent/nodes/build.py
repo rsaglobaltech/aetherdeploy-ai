@@ -7,8 +7,9 @@ that needs a container image (i.e. not ``local`` and not ``feature``):
 2. Ensures the registry exists for the configured provider (ECR for AWS).
 3. Authenticates Docker against the registry with an ephemeral token.
 4. Builds the image tagged with the current git SHA and ``latest``.
-5. Pushes both tags.
-6. Writes ``terraform.tfvars`` so the existing apply picks up
+5. Checks its known vulnerabilities, and stops when a serious one has a fix.
+6. Pushes both tags.
+7. Writes ``terraform.tfvars`` so the existing apply picks up
    ``var.image_uri``.
 
 If anything fails the node records the error in ``AetherState["errors"]`` and
@@ -17,6 +18,7 @@ the graph short-circuits to the end — the operator can rerun once the issue
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,7 @@ from ...docker.builder import (
     push_image,
 )
 from ...models import PROFILE_NANO
+from ...policy import exceptions, images
 from ...projects import project_slug, terraform_folder
 from ..context import _emitter_var
 from ..state import AetherState
@@ -82,14 +85,20 @@ async def build_node(state: AetherState) -> dict:
     if getattr(getattr(proposal, "metadata", None), "profile", None) == PROFILE_NANO:
         return {"current_step": "build_skipped"}  # a static site has files, not an image
 
+    results: dict[str, dict] = {}
     prod = (state.get("versions") or {}).get("prod")
     if prod and prod.built and prod.built.get("image"):
         image = prod.built["image"]
+        # Again: what was validated days ago may have a vulnerability known since.
+        checked = await _check_validated(project_path, image, getattr(proposal, "region", None) or "us-east-1", emit)
+        if checked.get("error"):
+            return {"current_step": "build_error", "errors": [*state.get("errors", []), f"prod: {checked['error']}"]}
         _write_tfvars(project_path, "prod", {"container_image": image, "image_uri": image})
         emit({"type": "message", "role": "assistant", "content": f"prod receives the image validated as v{prod.number}: {image}"})
+        results["prod"] = {"ok": True, "image_uri": image, **checked}
         targets = [env for env in targets if env != "prod"]
         if not targets:
-            return {"current_step": "build_done"}
+            return {"current_step": "build_done", "image_builds": results}
 
     dockerfile = detect_dockerfile(project_path)
     if dockerfile is None:
@@ -124,7 +133,6 @@ async def build_node(state: AetherState) -> dict:
 
     tag = compute_image_tag(project_path)
     project_name = project_slug(project_path)
-    results: dict[str, dict] = {}
     errors: list[str] = []
 
     for env in targets:
@@ -179,6 +187,9 @@ async def _build_and_push_aws(
         get_ecr_credentials,
     )
 
+    if not images.is_available():
+        return {"ok": False, "error": images.MISSING}  # before building for nothing
+
     region = getattr(proposal, "region", None) or "us-east-1"
     repo_name = derive_repository_name(project_name, env)
 
@@ -212,6 +223,10 @@ async def _build_and_push_aws(
     if not build.ok:
         return {"ok": False, "error": build.error or "docker build failed"}
 
+    checked = await _check(project_path, f"docker:{build.image_uri}", emit)
+    if checked.get("error"):
+        return {"ok": False, "error": checked["error"]}
+
     emit({"type": "progress", "step": f"{env}_docker_push", "percentage": 66})
     emit({"type": "message", "role": "assistant", "content": f"Pushing {build.image_uri}..."})
     push = await push_image(
@@ -239,7 +254,39 @@ async def _build_and_push_aws(
         "repository": repo.uri,
         "tag": tag,
         "tfvars": str(tfvars_path),
+        **checked,
     }
+
+
+async def _check(project_path: Path, image: str, emit) -> dict:
+    """``error`` when the image must not be deployed; otherwise, what is left in it."""
+    emit({"type": "message", "role": "assistant", "content": "Checking the known vulnerabilities of the image..."})
+    accepted = exceptions.load(project_path)
+    if accepted.problem:
+        return {"error": accepted.problem}
+    try:
+        verdict = images.judge(await asyncio.to_thread(images.scan, image), accepted)
+    except images.ScanError as exc:
+        return {"error": str(exc)}
+    if verdict.blocking:
+        return {"error": images.why_blocked(verdict, accepted)}
+    emit({"type": "message", "role": "assistant", "content":
+          f"No serious vulnerability with a fix. Serious ones still without a fix: {verdict.pending}."})
+    return {"pending_vulnerabilities": verdict.pending, "exceptions": [one.to_dict() for one in verdict.accepted]}
+
+
+async def _check_validated(project_path: Path, image: str, region: str, emit) -> dict:
+    """The same for an image that is already in the registry, by its digest."""
+    from ...providers.aws.registry import EcrError, get_ecr_credentials
+
+    try:
+        creds = await asyncio.to_thread(get_ecr_credentials, region)
+    except EcrError as exc:
+        return {"error": f"The validated image cannot be checked: {exc}"}
+    login = await docker_login(creds.registry, creds.username, creds.password, on_line=lambda line: None)
+    if not login.ok:
+        return {"error": f"The validated image cannot be checked: {login.error or 'docker login failed'}"}
+    return await _check(project_path, f"registry:{image}", emit)
 
 
 def _write_tfvars(project_path: Path, env: str, vars: dict[str, str]) -> Path:

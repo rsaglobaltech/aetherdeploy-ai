@@ -424,8 +424,9 @@ def _apply_service_overrides(
                            f"{current.service_name} stays.")
             log_event("llm.cost_optimize.refused", level="WARNING", purpose=current.purpose, service=name)
             continue
-        if candidate.terraform_resource == current.terraform_resource:
-            continue  # another name for the same infrastructure
+        # The two caches share a resource and differ in size; elsewhere it is only another name.
+        if candidate.terraform_resource == current.terraform_resource and current.purpose != "cache":
+            continue
 
         changes.append(f"{current.service_name} → {name} ({candidate.estimated_monthly_cost}/month)")
         proposal.services[proposal.services.index(current)] = by_purpose[current.purpose] = candidate

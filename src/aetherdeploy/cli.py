@@ -23,7 +23,7 @@ from .credentials import (
 from .environments import ENVIRONMENT_CHOICES, InvalidTargetError, validate_environments, validate_provider
 from .machine import refused, result_of, write as write_result
 from .versions import why_not_merge
-from .observability import log_event, setup_logging
+from .observability import log_event, setup_logging, span, start_tracing
 from .output.renderer import Renderer
 
 app = typer.Typer(
@@ -45,6 +45,8 @@ def _root_callback() -> None:
         _hydrate_environment()
     except Exception:  # noqa: BLE001 — hydration is best-effort; never block the CLI
         pass
+    if missing := start_tracing():
+        typer.echo(missing, err=True)  # the output may be JSON for a machine
 
 
 console = Console()
@@ -218,7 +220,8 @@ def deploy(
 def _run(deployment, machine: bool, result_file: Path | None) -> None:
     """A machine always gets a result, even when something unexpected fails."""
     try:
-        asyncio.run(deployment)
+        with span("deployment"):  # every step hangs from it: one deployment, one trace
+            asyncio.run(deployment)
     except typer.Exit:
         raise
     except Exception as exc:

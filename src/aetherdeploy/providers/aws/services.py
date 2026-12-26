@@ -117,7 +117,7 @@ STORAGE_MATRIX: dict[str, ServiceMatrix] = {
     },
     "has-cache": {
         "service": "ElastiCache Redis",
-        "resource": "aws_elasticache_cluster",
+        "resource": "aws_elasticache_replication_group",
         "justification": "Managed in-memory cache with low latency",
     },
     "static-assets": {
@@ -146,6 +146,9 @@ NETWORKING: ServiceMatrix = {
 # Only what a template creates belongs here: a service without a template
 # cannot be offered, and tests/cloud/test_req_018_proposal.py checks it.
 
+# Same resource as the small one: its name is what gives it a second node in prod.
+REPLICATED_CACHE = "ElastiCache Redis (replicated)"
+
 SERVICE_ALTERNATIVES: dict[str, list[ServiceOption]] = {
     "compute": [
         {
@@ -172,15 +175,15 @@ SERVICE_ALTERNATIVES: dict[str, list[ServiceOption]] = {
     "cache": [
         {
             "service": "ElastiCache Redis",
-            "resource": "aws_elasticache_cluster",
-            "justification": "One small Redis node; predictable cost",
+            "resource": "aws_elasticache_replication_group",
+            "justification": "One small encrypted Redis node; predictable cost",
             "cost_low": 12,
             "cost_high": 80,
             "requires": ["has-cache"],
             "excludes": [],
         },
         {
-            "service": "ElastiCache Redis (replicated)",
+            "service": REPLICATED_CACHE,
             "resource": "aws_elasticache_replication_group",
             "justification": "Encrypted Redis; in prod, a second node takes over if the first fails",
             "cost_low": 12,
@@ -224,6 +227,8 @@ SERVICE_ALTERNATIVES: dict[str, list[ServiceOption]] = {
     ],
 }
 
+MONITORING = "CloudWatch alarms and dashboard"
+
 # Parts of a proposal that nobody chooses: the profile brings them.
 FIXED_SERVICES: dict[str, list[ServiceOption]] = {
     "hosting": [
@@ -244,6 +249,17 @@ FIXED_SERVICES: dict[str, list[ServiceOption]] = {
             "justification": "As above, with the application in private subnets that reach the internet through NAT",
             "cost_low": 50,
             "cost_high": 150,
+            "requires": [],
+            "excludes": [],
+        },
+    ],
+    "monitoring": [
+        {
+            "service": MONITORING,
+            "resource": "aws_cloudwatch_dashboard",
+            "justification": "Alarms, their emails and one dashboard. AWS gives 10 alarms and 3 dashboards for free",
+            "cost_low": 0,
+            "cost_high": 5,
             "requires": [],
             "excludes": [],
         },

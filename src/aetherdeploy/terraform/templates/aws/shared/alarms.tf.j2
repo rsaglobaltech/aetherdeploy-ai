@@ -1,0 +1,180 @@
+{% if like_prod %}
+# ── Alarms ───────────────────────────────────────────────────────────────────
+# Only prod receives an address: the others have the same alarms and send nothing.
+variable "alert_email" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+resource "aws_sns_topic" "alerts" {
+  count = nonsensitive(var.alert_email != "") ? 1 : 0
+  name  = "${var.project_name}-${var.environment}-alerts"
+}
+
+# AWS sends an email to confirm it. Until a person accepts, no alert arrives.
+resource "aws_sns_topic_subscription" "alerts" {
+  count     = length(aws_sns_topic.alerts)
+  topic_arn = aws_sns_topic.alerts[0].arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+# Errors of the application, and those of the balancer when no copy answers.
+# A deployment also watches it: see deployment_configuration.
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  alarm_name          = "${var.project_name}-${var.environment}-errors"
+  alarm_description   = "At least 5 errors a minute, 2 minutes out of 3. Logs: /ecs/${var.project_name}-${var.environment}"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 5
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = aws_sns_topic.alerts[*].arn
+  ok_actions          = aws_sns_topic.alerts[*].arn
+
+  metric_query {
+    id          = "errors"
+    expression  = "FILL(application, 0) + FILL(balancer, 0)"
+    label       = "Errors 5xx"
+    return_data = true
+  }
+
+  dynamic "metric_query" {
+    for_each = { application = "HTTPCode_Target_5XX_Count", balancer = "HTTPCode_ELB_5XX_Count" }
+    content {
+      id = metric_query.key
+      metric {
+        namespace   = "AWS/ApplicationELB"
+        metric_name = metric_query.value
+        stat        = "Sum"
+        period      = 60
+        dimensions  = { LoadBalancer = aws_lb.main.arn_suffix }
+      }
+    }
+  }
+}
+
+locals {
+  watched = {
+    slow = {
+      description = "One of every 20 requests takes more than 2 seconds"
+      namespace   = "AWS/ApplicationELB", metric = "TargetResponseTime", statistic = null, percentile = "p95"
+      comparison  = "GreaterThanThreshold", threshold = 2, minutes = 5, missing = "notBreaching"
+      dimensions  = { LoadBalancer = aws_lb.main.arn_suffix }
+    }
+    down = {
+      description = "No copy of the application answers"
+      namespace   = "AWS/ApplicationELB", metric = "HealthyHostCount", statistic = "Minimum", percentile = null
+      comparison  = "LessThanThreshold", threshold = 1, minutes = 1, missing = "breaching"
+      dimensions  = { LoadBalancer = aws_lb.main.arn_suffix, TargetGroup = aws_lb_target_group.app.arn_suffix }
+    }
+    {% if has_service("database") %}
+    database-cpu = {
+      description = "The database is above 80% of its processor"
+      namespace   = "AWS/RDS", metric = "CPUUtilization", statistic = "Average", percentile = null
+      comparison  = "GreaterThanThreshold", threshold = 80, minutes = 5, missing = "missing"
+      dimensions  = { DBClusterIdentifier = aws_rds_cluster.main.cluster_identifier }
+    }
+    database-memory = {
+      description = "The database has less than 256 MB of memory left"
+      namespace   = "AWS/RDS", metric = "FreeableMemory", statistic = "Minimum", percentile = null
+      comparison  = "LessThanThreshold", threshold = 268435456, minutes = 5, missing = "missing"
+      dimensions  = { DBClusterIdentifier = aws_rds_cluster.main.cluster_identifier }
+    }
+    {% endif %}
+    {% if has_service("cache") %}
+    cache-memory = {
+      description = "The cache is above 85% of its memory"
+      namespace   = "AWS/ElastiCache", metric = "DatabaseMemoryUsagePercentage", statistic = "Maximum", percentile = null
+      comparison  = "GreaterThanThreshold", threshold = 85, minutes = 5, missing = "missing"
+      dimensions  = { CacheClusterId = "${aws_elasticache_replication_group.main.replication_group_id}-001" }
+    }
+    {% endif %}
+    {% if has_service("queue") %}
+    failed-messages = {
+      description = "There are messages the application could not process, in the queue of failed ones"
+      namespace   = "AWS/SQS", metric = "ApproximateNumberOfMessagesVisible", statistic = "Maximum", percentile = null
+      comparison  = "GreaterThanThreshold", threshold = 0, minutes = 5, missing = "notBreaching"
+      dimensions  = { QueueName = aws_sqs_queue.failed.name }
+    }
+    {% endif %}
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "watched" {
+  for_each            = local.watched
+  alarm_name          = "${var.project_name}-${var.environment}-${each.key}"
+  alarm_description   = each.value.description
+  namespace           = each.value.namespace
+  metric_name         = each.value.metric
+  statistic           = each.value.statistic
+  extended_statistic  = each.value.percentile
+  comparison_operator = each.value.comparison
+  threshold           = each.value.threshold
+  period              = each.value.minutes * 60
+  evaluation_periods  = 3
+  treat_missing_data  = each.value.missing
+  dimensions          = each.value.dimensions
+  alarm_actions       = aws_sns_topic.alerts[*].arn
+  ok_actions          = aws_sns_topic.alerts[*].arn
+}
+
+# ── Dashboard ────────────────────────────────────────────────────────────────
+locals {
+  balancer = ["LoadBalancer", aws_lb.main.arn_suffix]
+  charts = [
+    { title = "Requests a minute", stat = "Sum", metrics = [concat(["AWS/ApplicationELB", "RequestCount"], local.balancer)] },
+    { title = "Errors 5xx a minute", stat = "Sum", metrics = [
+      concat(["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count"], local.balancer),
+      concat(["AWS/ApplicationELB", "HTTPCode_ELB_5XX_Count"], local.balancer),
+    ] },
+    { title = "Response time, in seconds (p95)", stat = "p95", metrics = [concat(["AWS/ApplicationELB", "TargetResponseTime"], local.balancer)] },
+    { title = "Healthy copies", stat = "Minimum", metrics = [
+      concat(["AWS/ApplicationELB", "HealthyHostCount", "TargetGroup", aws_lb_target_group.app.arn_suffix], local.balancer),
+    ] },
+    { title = "Application: processor and memory (%)", stat = "Average", metrics = [
+      for metric in ["CPUUtilization", "MemoryUtilization"] :
+      ["AWS/ECS", metric, "ClusterName", aws_ecs_cluster.main.name, "ServiceName", "${var.project_name}-${var.environment}"]
+    ] },
+    {% if has_service("database") %}
+    { title = "Database: processor (%), connections and capacity", stat = "Average", metrics = [
+      for metric in ["CPUUtilization", "DatabaseConnections", "ServerlessDatabaseCapacity"] :
+      ["AWS/RDS", metric, "DBClusterIdentifier", aws_rds_cluster.main.cluster_identifier]
+    ] },
+    {% endif %}
+    {% if has_service("cache") %}
+    { title = "Cache: memory (%)", stat = "Maximum", metrics = [
+      ["AWS/ElastiCache", "DatabaseMemoryUsagePercentage", "CacheClusterId", "${aws_elasticache_replication_group.main.replication_group_id}-001"],
+    ] },
+    {% endif %}
+    {% if has_service("queue") %}
+    { title = "Queue: waiting and failed messages", stat = "Maximum", metrics = [
+      for queue in [aws_sqs_queue.main.name, aws_sqs_queue.failed.name] :
+      ["AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", queue]
+    ] },
+    {% endif %}
+  ]
+}
+
+resource "aws_cloudwatch_dashboard" "main" {
+  dashboard_name = "${var.project_name}-${var.environment}"
+  dashboard_body = jsonencode({
+    widgets = concat([{
+      type = "alarm", x = 0, y = 0, width = 24, height = 3
+      properties = {
+        title  = "Alarms"
+        alarms = concat([aws_cloudwatch_metric_alarm.errors.arn], [for alarm in aws_cloudwatch_metric_alarm.watched : alarm.arn])
+      }
+      }], [for i, chart in local.charts : {
+      type = "metric", x = i % 2 * 12, y = 3 + floor(i / 2) * 6, width = 12, height = 6
+      properties = { title = chart.title, stat = chart.stat, metrics = chart.metrics, region = var.aws_region, period = 60, view = "timeSeries" }
+    }])
+  })
+}
+
+output "dashboard_url" {
+  value       = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards/dashboard/${aws_cloudwatch_dashboard.main.dashboard_name}"
+  description = "Traffic, errors and state of the services"
+}
+{% endif %}

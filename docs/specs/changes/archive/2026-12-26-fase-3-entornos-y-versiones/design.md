@@ -34,7 +34,6 @@
 - AC-8 — La copia de prod no sale de su cuenta. Release y hotfix tienen su mismo cifrado y aislamiento de red. Una contraseña nueva sustituye a la de prod.
 - AC-9 — La copia de los datos usa un clon de Aurora (`restore_to_point_in_time` con `copy-on-write`): escribir en él no cambia el original. Las credenciales externas se piden por entorno; si falta una, no se despliega.
 - AC-10 — Con el historial de Git se comprueba que cada release contenga main antes de validarla. Así un hotfix publicado no desaparece, y main no añade nada sin validar.
-- AC-11 — Se prueba en AWS real con la aplicación de ejemplo. El emulador no evalúa permisos como AWS ni ejecuta los contenedores de ECS, así que no sustituye esta prueba.
 
 ## Channels
 

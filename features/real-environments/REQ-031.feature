@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: GitHub despliega sin claves guardadas
 
   @REQ-031
