@@ -80,9 +80,9 @@ def changes(shown: str) -> dict[str, list[str]]:
     return done
 
 
-def summary(env: str, version: Any, done: dict[str, list[str]], cost: str) -> str:
+def summary(env: str, version: Any, done: dict[str, list[str]], cost: str, risks: list[str] | None = None) -> str:
     counts = ", ".join(f"{kind} {len(done[kind])}" for kind in done)
-    lines = [f"Plan for {env}: v{version.number} (commit {version.commit[:7]})", f"{counts}. Cost: {cost}"]
+    lines = [f"Plan for {env}: v{version.number} (commit {version.commit[:7]})", f"{counts}. Cost: {cost}", *(risks or [])]
     for kind in ("destroy", "replace", "change", "create"):  # what can hurt, first
         lines += [f"  {kind}: {address}" for address in done[kind]]
     return "\n".join(lines)

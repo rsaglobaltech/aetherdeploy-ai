@@ -136,6 +136,20 @@ resource "aws_ecs_service" "app" {
     enable   = true
     rollback = true
   }
+  {% if like_prod %}
+
+  # Nor one that starts and then fails: it is watched until 5 minutes after replacing the previous one.
+  # An alarm that was already on is not taken into account, so a fix can always be deployed.
+  alarms {
+    alarm_names = [aws_cloudwatch_metric_alarm.errors.alarm_name]
+    enable      = true
+    rollback    = true
+  }
+  deployment_configuration {
+    strategy             = "ROLLING" # without it, the provider does not send the minutes
+    bake_time_in_minutes = 5
+  }
+  {% endif %}
 
   network_configuration {
     subnets          = {{ app_subnets }}

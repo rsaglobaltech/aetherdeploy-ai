@@ -7,7 +7,7 @@
 terraform {
   required_version = ">= 1.11"
   required_providers {
-    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+    aws = { source = "hashicorp/aws", version = "~> 6.22.1" }
   }
   {% if backend %}
   # backend.hcl says in which bucket: its name carries the number of the account.
@@ -69,6 +69,9 @@ resource "aws_cloudfront_origin_access_control" "site" {
   signing_protocol                  = "sigv4"
 }
 
+# HSTS, no framing by other sites, no guessing of types.
+data "aws_cloudfront_response_headers_policy" "security" { name = "Managed-SecurityHeadersPolicy" }
+
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
   default_root_object = "index.html"
@@ -84,6 +87,8 @@ resource "aws_cloudfront_distribution" "site" {
     viewer_protocol_policy = "redirect-to-https"
     cached_methods         = ["GET", "HEAD"]
     allowed_methods        = ["GET", "HEAD"]
+
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
 
     forwarded_values {
       query_string = false
@@ -153,3 +158,71 @@ output "distribution_id" {
   value       = aws_cloudfront_distribution.site.id
   description = "Distribution whose cache is renewed after each upload"
 }
+
+{% if like_prod %}
+# ── Alarm and dashboard ──────────────────────────────────────────────────────
+# CloudFront publishes its metrics in us-east-1, wherever the project is.
+# Only prod receives an address: the others have the same alarm and send nothing.
+variable "alert_email" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+resource "aws_sns_topic" "alerts" {
+  count  = nonsensitive(var.alert_email != "") ? 1 : 0
+  region = "us-east-1"
+  name   = "${var.project_name}-${var.environment}-alerts"
+}
+
+# AWS sends an email to confirm it. Until a person accepts, no alert arrives.
+resource "aws_sns_topic_subscription" "alerts" {
+  count     = length(aws_sns_topic.alerts)
+  region    = "us-east-1"
+  topic_arn = aws_sns_topic.alerts[0].arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  region              = "us-east-1"
+  alarm_name          = "${var.project_name}-${var.environment}-errors"
+  alarm_description   = "More than 5% of the requests to the site fail"
+  namespace           = "AWS/CloudFront"
+  metric_name         = "5xxErrorRate"
+  statistic           = "Average"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 5
+  period              = 300
+  evaluation_periods  = 2
+  treat_missing_data  = "notBreaching"
+  dimensions          = { DistributionId = aws_cloudfront_distribution.site.id, Region = "Global" }
+  alarm_actions       = aws_sns_topic.alerts[*].arn
+  ok_actions          = aws_sns_topic.alerts[*].arn
+}
+
+locals {
+  charts = { "Requests" = ["Requests", "Sum"], "Errors 4xx and 5xx (%)" = ["TotalErrorRate", "Average"], "Data sent, in bytes" = ["BytesDownloaded", "Sum"] }
+}
+
+resource "aws_cloudwatch_dashboard" "main" {
+  dashboard_name = "${var.project_name}-${var.environment}"
+  dashboard_body = jsonencode({
+    widgets = concat([{
+      type       = "alarm", x = 0, y = 0, width = 24, height = 3
+      properties = { title = "Alarm", alarms = [aws_cloudwatch_metric_alarm.errors.arn] }
+      }], [for i, title in keys(local.charts) : {
+      type = "metric", x = i * 8, y = 3, width = 8, height = 6
+      properties = {
+        title   = title, stat = local.charts[title][1], region = "us-east-1", period = 300, view = "timeSeries"
+        metrics = [["AWS/CloudFront", local.charts[title][0], "DistributionId", aws_cloudfront_distribution.site.id, "Region", "Global"]]
+      }
+    }])
+  })
+}
+
+output "dashboard_url" {
+  value       = "https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards/dashboard/${aws_cloudwatch_dashboard.main.dashboard_name}"
+  description = "Traffic and errors of the site"
+}
+{% endif %}

@@ -125,7 +125,7 @@ def test_no_permanent_keys(files):
     for forbidden in ("AWS_ACCESS_KEY", "AWS_SECRET", "aws-access-key", "aws-secret", "aws_iam_access_key", "aws_iam_user"):
         assert forbidden.lower() not in everything.lower(), forbidden
     asked = set(re.findall(r"secrets\.(\w+)", everything))
-    assert asked == {f"AETHER_SECRET_VALUE_{env.upper()}_PAYMENTS_API_KEY" for env in ENVS}
+    assert asked == {f"AETHER_SECRET_VALUE_{env.upper()}_PAYMENTS_API_KEY" for env in ENVS} | {"AETHER_ALERT_EMAIL"}
 
 
 def test_every_login_is_a_role_of_its_environment(files):
@@ -487,3 +487,20 @@ def test_the_integration_of_a_release_can_be_named(repo, terraform, monkeypatch)
     result = CliRunner().invoke(app, [*destroy, "--branch", "release/1.5.0"])
     assert result.exit_code == 0, result.output
     assert terraform.ran("destroy") == ["integration-1-5-0"]
+
+
+def test_the_image_scanner_is_the_published_one(files):
+    """REQ-036 SCN-036d: los workflows que construyen o vuelven a publicar una imagen instalan su escáner, por su SHA-256."""
+    for name in ("pull-request", "integration", "plan"):
+        text = files[f".github/workflows/aetherdeploy-{name}.yml"]
+        assert "anchore/grype/releases/download/v0.124.0/" in text and re.search(r"echo \"[0-9a-f]{64}  .*sha256sum --check", text), name
+
+
+def test_the_plan_of_prod_reads_the_validated_image(files):
+    """REQ-036 SCN-036c: la lee para analizarla otra vez, y no puede cambiarla."""
+    plan = json.loads(files[".github/aetherdeploy/aws/prod/policies/prod-plan.json"])
+    for env in ("release", "hotfix"):
+        image = arn("ecr", f"repository/shop/{env}")
+        assert allows(plan, "ecr:BatchGetImage", image) and allows(plan, "ecr:GetDownloadUrlForLayer", image)
+        assert not allows(plan, "ecr:PutImage", image)
+    assert allows(plan, "ecr:GetAuthorizationToken", "*")

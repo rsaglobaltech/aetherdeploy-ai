@@ -6,6 +6,16 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def clean_images(monkeypatch, request):
+    """No test runs the real scanner of images: it downloads gigabytes. tests/safety/test_req_036 covers it."""
+    if "real_images" in request.fixturenames:
+        return
+    from aetherdeploy.policy import images
+    monkeypatch.setattr(images, "is_available", lambda: True)
+    monkeypatch.setattr(images, "scan", lambda image: [])
+
+
 @pytest.fixture
 def sample_node_project(tmp_path: Path) -> Path:
     """Proyecto Node.js mínimo con Express."""

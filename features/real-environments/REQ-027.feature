@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: El estado de cada entorno es privado y no se corrompe
 
   @REQ-027

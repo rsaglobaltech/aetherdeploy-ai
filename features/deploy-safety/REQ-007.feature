@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Sin escáner no hay despliegue real
 
   @REQ-007

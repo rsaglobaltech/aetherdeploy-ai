@@ -17,7 +17,7 @@ from ..projects import SETTINGS_FILE, project_slug, resource_project
 from ..providers.aws.provider import AWSProvider
 from ..providers.aws.registry import derive_repository_name
 from ..providers.aws.site import compiles
-from ..secrets.external import external_keys, variable_for
+from ..secrets.external import ALERT_EMAIL, external_keys, variable_for
 from ..versions import MAIN_BRANCHES, GitError, git
 from .permissions import ACCOUNT_OF, WITH_PLAN, Scope, boundary_arn, boundary_policy, deploy_policy, plan_policy, role_prefix
 
@@ -26,6 +26,7 @@ _MANIFEST = f"{_FOLDER}/generated.json"
 _WORKFLOWS = ("pull-request", "integration", "plan", "apply", "destroy")
 _SOURCE = "https://github.com/rsaglobaltech/aetherdeploy-ai"
 _TERRAFORM, _CHECKOV = "1.11.2", "3.4.17"
+_GRYPE = ("0.124.0", "eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe")  # and the SHA-256 of its Linux package
 
 # Each action by commit: a tag can move to other code.
 _ACTIONS = {
@@ -147,14 +148,14 @@ def files_for(project: Path, proposal, target: Target) -> dict[str, str]:
     context = {
         "slug": slug, "region": region, "accounts": accounts, "subject": target.subject, "commit": target.commit,
         "repository": target.repository, "actions": _ACTIONS, "role_prefix": prefix,
-        "install": _install(target.commit), "scanner": _scanner(), "terraform": _terraform(),
+        "install": _install(target.commit), "scanner": _scanner(static), "terraform": _terraform(),
         "compile": _compile() if static and compiles(project) else "",
         "login": lambda account, role: _login(prefix, region, accounts.get(account, "${{ env.ACCOUNT }}"), role),
         "keys": lambda envs: "\n".join(f"          {name}: ${{{{ secrets.{name} }}}}"
                                        for env in envs for name in (variable_for(key, env) for key in keys)),
         "limits": _limits(_main_of(project)),
-        "secrets": {github: [variable_for(key, env) for key in keys] for env in ACCOUNT_OF
-                    for github in ([env, f"{env}-plan"] if env in WITH_PLAN else [env])} if keys else {},
+        "alert_email": ALERT_EMAIL,
+        "secrets": _secrets(keys),
     }
     files = {f".github/workflows/aetherdeploy-{name}.yml": _render(f"aetherdeploy-{name}.yml.j2", context) for name in _WORKFLOWS}
     files[f"{_FOLDER}/README.md"] = _render("README.md.j2", context)
@@ -198,6 +199,14 @@ def write(project: Path, files: dict[str, str], overwrite: bool = False) -> None
         path = project / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+
+
+def _secrets(keys: list[str]) -> dict[str, list[str]]:
+    """What a person writes in each environment of GitHub."""
+    asked = {github: [variable_for(key, env) for key in keys] for env in ACCOUNT_OF
+             for github in ([env, f"{env}-plan"] if env in WITH_PLAN else [env])}
+    asked["prod-plan"].append(ALERT_EMAIL)  # the plan keeps it for whoever applies it
+    return {github: names for github, names in asked.items() if names}
 
 
 def _scope(env: str, project: Path, account: str, provider: AWSProvider) -> Scope:
@@ -254,9 +263,20 @@ def _terraform() -> str:
           terraform_wrapper: false"""
 
 
-def _scanner() -> str:
-    return f"""      - name: Install the policy scanner
+def _scanner(static: bool) -> str:
+    policy = f"""      - name: Install the policy scanner
         run: pipx install checkov=={_CHECKOV}"""
+    if static:
+        return policy  # its files are published, not an image
+    version, digest = _GRYPE
+    return f"""{policy}
+      - name: Install the image scanner
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/grype.tar.gz" https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_amd64.tar.gz
+          echo "{digest}  $RUNNER_TEMP/grype.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/grype.tar.gz" -C "$RUNNER_TEMP/bin" grype
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH\""""
 
 
 def _compile() -> str:

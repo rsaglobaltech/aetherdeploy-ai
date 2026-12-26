@@ -32,3 +32,11 @@
 {"req":"REQ-031","capability":"real-environments","at":"2026-12-25T19:58:36.729Z"}
 {"req":"REQ-032","capability":"real-environments","at":"2026-12-25T20:01:06.814Z"}
 {"req":"REQ-033","capability":"real-environments","at":"2026-12-25T20:03:39.776Z"}
+{"req":"REQ-036","capability":"deploy-safety","at":"2026-12-26T10:31:19.681Z"}
+{"req":"REQ-037","capability":"deploy-safety","at":"2026-12-26T10:31:19.728Z"}
+{"req":"REQ-038","capability":"observability","at":"2026-12-26T10:31:19.774Z"}
+{"req":"REQ-039","capability":"observability","at":"2026-12-26T10:31:19.819Z"}
+{"req":"REQ-040","capability":"observability","at":"2026-12-26T10:31:19.863Z"}
+{"req":"REQ-041","capability":"cloud-deployment","at":"2026-12-26T10:31:19.907Z"}
+{"req":"REQ-042","capability":"cloud-deployment","at":"2026-12-26T10:31:19.951Z"}
+{"req":"REQ-043","capability":"observability","at":"2026-12-26T10:31:19.995Z"}

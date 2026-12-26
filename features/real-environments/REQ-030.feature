@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Sin una persona delante, termina con un resultado
 
   @REQ-030

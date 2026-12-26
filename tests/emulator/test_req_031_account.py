@@ -52,7 +52,8 @@ def test_an_account_is_prepared_and_used(emulator, shop, monkeypatch):  # noqa: 
     folder = shop / ".github/aetherdeploy/aws/prod"
     ok(runner(emulator).init(folder))
     ok(runner(emulator).apply(folder, auto_approve=True))
-    assert "No changes." in ok(runner(emulator).plan(folder)).stdout
+    again = ok(runner(emulator).plan(folder)).stdout
+    assert "No changes." in again, again[-5000:]
     trust = aws(emulator, "iam").get_role(RoleName="aetherdeploy-shop-prod")["Role"]["AssumeRolePolicyDocument"]
     assert "repo:acme/shop:environment:prod" in json.dumps(trust)
 

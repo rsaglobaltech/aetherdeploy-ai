@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -83,6 +84,13 @@ def cloud(monkeypatch, controls, terraform, aws_credentials):  # noqa: F811
     monkeypatch.setattr(graph_mod, "build_node", build_mod.build_node)
     monkeypatch.setattr(build_mod, "is_docker_available", lambda: True)
     monkeypatch.setattr(build_mod, "_build_and_push_aws", build)
+
+    async def login(registry, *_args, **_kwargs):
+        return build_mod.BuildResult(ok=True)
+
+    monkeypatch.setattr(build_mod, "docker_login", login)
+    monkeypatch.setattr("aetherdeploy.providers.aws.registry.get_ecr_credentials",
+                        lambda region: SimpleNamespace(registry="registry", username="AWS", password="x"))
     monkeypatch.setattr(execution_mod.running, "running_version",
                         lambda name, region: next((v for k, v in applied.items() if name.endswith(f"-{k}")), None))
     builds_and_applied = type("Cloud", (), {"builds": builds, "applied": applied, "controls": controls})

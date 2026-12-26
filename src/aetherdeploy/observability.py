@@ -3,7 +3,7 @@
 Configuración::
 
     AETHER_OTEL_ENABLED=true
-    AETHER_OTEL_ENDPOINT=http://localhost:4317   # OTLP gRPC
+    AETHER_OTEL_ENDPOINT=http://localhost:4317   # OTLP gRPC; with a path, OTLP HTTP
 
 Compatible con Langfuse (exporta via OTLP).
 """
@@ -15,12 +15,15 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 _LOGGER_NAME = "aetherdeploy"
 _MAX_FIELD_CHARS = 4000
+_OTEL_TIMEOUT = 3  # seconds a destination that does not answer can hold the end of a command
 _SECRET_KEYS = re.compile(r"(secret|token|password|credential|access_key|api_key)", re.I)
 _AWS_ACCESS_KEY_RE = re.compile(r"A(KIA|SIA)[0-9A-Z]{16}")
 
@@ -108,8 +111,8 @@ def _sanitize(value: Any, key: str = "") -> Any:
     if isinstance(value, str):
         redacted = _AWS_ACCESS_KEY_RE.sub("[REDACTED_AWS_ACCESS_KEY]", value)
         for env_key, env_value in os.environ.items():
-            if _SECRET_KEYS.search(env_key) and env_value and len(env_value) >= 4:
-                redacted = redacted.replace(env_value, "[REDACTED]")
+            if (_SECRET_KEYS.search(env_key) or env_key == "AETHER_ALERT_EMAIL") and len(env_value.strip()) >= 4:
+                redacted = redacted.replace(env_value.strip(), "[REDACTED]")
         if len(redacted) > _MAX_FIELD_CHARS:
             return f"{redacted[:_MAX_FIELD_CHARS]}...[truncated {len(redacted) - _MAX_FIELD_CHARS} chars]"
         return redacted
@@ -146,21 +149,67 @@ def _output_summary(output: dict) -> dict:
     }
 
 
-def setup_otel(endpoint: str = "http://localhost:4317", service_name: str = "aetherdeploy") -> None:
-    """Inicializa OpenTelemetry con exportador OTLP."""
+def setup_otel(endpoint: str = "http://localhost:4317", service_name: str = "aetherdeploy") -> bool:
+    """Sends the traces to ``endpoint``. False when OpenTelemetry is not installed.
+
+    An address with a path (``https://…/v1/traces``) is OTLP over HTTP; without it, gRPC.
+    """
     try:
         from opentelemetry import trace
-        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        resource = Resource.create({"service.name": service_name, "service.version": "0.1.0"})
-        provider = TracerProvider(resource=resource)
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
-        trace.set_tracer_provider(provider)
+        if urlsplit(endpoint).path.strip("/"):
+            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+        else:
+            from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
     except ImportError:
-        pass  # OpenTelemetry no instalado — silencioso
+        return False
+
+    # A destination that is off must neither fail a deployment nor fill its output.
+    logging.getLogger("opentelemetry").setLevel(logging.CRITICAL)
+    provider = TracerProvider(resource=Resource.create({"service.name": service_name}))
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, timeout=_OTEL_TIMEOUT)))
+    trace.set_tracer_provider(provider)
+    return True
+
+
+def start_tracing() -> str | None:
+    """Turns the traces on if the person asked for them. Says what is missing, if anything."""
+    from .config import get_config
+    config = get_config()
+    if not config.otel_enabled or setup_otel(config.otel_endpoint):
+        return None
+    return ("AETHER_OTEL_ENABLED is on, but OpenTelemetry is not installed, so no trace is sent. "
+            "Install it with: pip install 'aetherdeploy[otel]'")
+
+
+@contextmanager
+def span(name: str, **attributes: Any) -> Iterator[Any]:
+    """A step of the trace. What fails inside is written without its secrets."""
+    try:
+        from opentelemetry import trace
+        from opentelemetry.trace import Status, StatusCode
+    except ImportError:
+        yield _NoopSpan()
+        return
+    # By default OpenTelemetry copies the error and its stack as they are.
+    with trace.get_tracer("aetherdeploy").start_as_current_span(
+            name, attributes=_sanitize(attributes), record_exception=False, set_status_on_exception=False) as current:
+        try:
+            yield current
+        except Exception as exc:
+            told = _sanitize(str(exc))
+            current.add_event("exception", {"exception.type": type(exc).__name__, "exception.message": told})
+            current.set_status(Status(StatusCode.ERROR, told))
+            raise
+
+
+def _tell_result(current: Any, result: dict) -> None:
+    current.set_attribute("agent.next_step", str(result.get("current_step") or ""))
+    errors = [_sanitize(str(error)) for error in result.get("errors") or []]
+    if errors:  # most steps say what failed instead of raising it
+        current.set_attribute("agent.errors", errors)
 
 
 def traced_node(node_fn: Callable) -> Callable:
@@ -178,16 +227,13 @@ def traced_node(node_fn: Callable) -> Callable:
             ),
         )
         try:
-            from opentelemetry import trace
-            tracer = trace.get_tracer("aetherdeploy.agent")
-            with tracer.start_as_current_span(node_fn.__name__) as span:
-                span.set_attribute("agent.step", state.get("current_step", ""))
-                span.set_attribute("agent.project", state.get("project_path", ""))
-                span.set_attribute("agent.provider", state.get("preferred_provider", ""))
+            with span(node_name, **{
+                "agent.step": str(state.get("current_step") or ""),
+                "agent.project": str(state.get("project_path") or ""),
+                "agent.provider": str(state.get("preferred_provider") or ""),
+            }) as current:
                 result = await node_fn(state)
-                span.set_attribute("agent.next_step", result.get("current_step", ""))
-        except ImportError:
-            result = await node_fn(state)
+                _tell_result(current, result)
         except Exception as exc:
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
             log_event(

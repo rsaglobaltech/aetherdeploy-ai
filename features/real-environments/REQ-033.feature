@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Ningún arreglo se pierde
 
   @REQ-033

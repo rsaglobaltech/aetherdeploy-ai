@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: El entorno es explícito y conocido
 
   @REQ-004

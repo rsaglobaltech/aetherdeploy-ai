@@ -88,7 +88,7 @@ async def generation_node(state: AetherState) -> dict:
         configs = _generator.generate(proposal, resource_project(folder, label), environment=env,
                                       backend_config=backend, app=app, label=label, app_secrets=keys, copy_of=copy_of,
                                       permissions_boundary=limit)
-        missing = missing_services(proposal, configs["main.tf"]) if proposal.provider == "aws" else []
+        missing = missing_services(proposal, configs["main.tf"], env) if proposal.provider == "aws" else []
         if missing:
             return stop(f"The template does not create what was proposed: {', '.join(missing)}. Nothing was generated.")
         all_configs.update({f"{label}/{k}": v for k, v in configs.items()})

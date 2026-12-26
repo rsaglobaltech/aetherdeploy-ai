@@ -29,3 +29,12 @@ Map requirements to scenarios, domain model elements, implementation artifacts, 
 | REQ-015 | - | `features/local-environment/REQ-015.feature` | UC-009 Desplegar en local | - | - | - | - | tests/emulator/test_local_deploy.py, tests/local/test_req_015_projects_apart.py | Implemented |
 | REQ-016 | - | `features/local-environment/REQ-016.feature` | UC-010 Comprobar las plantillas | - | - | - | - | tests/emulator/test_req_016_templates.py | Implemented |
 | REQ-017 | - | `features/local-environment/REQ-017.feature` | UC-009 Desplegar en local | - | - | - | - | tests/local/test_req_017_telemetry.py | Implemented |
+| REQ-025 | - | `features/real-environments/REQ-025.feature` | UC-016 Llevar una rama a su entorno | - | - | - | - | tests/environments/test_req_025_branch.py | Implemented |
+| REQ-026 | - | `features/real-environments/REQ-026.feature` | UC-017 Probar una rama en su entorno | - | - | - | - | tests/environments/test_req_026_isolation.py, tests/environments/test_req_030_machine.py | Implemented |
+| REQ-027 | - | `features/real-environments/REQ-027.feature` | UC-018 Guardar el estado de un entorno | - | - | - | - | tests/emulator/test_req_031_account.py, tests/environments/test_req_027_state.py | Implemented |
+| REQ-028 | - | `features/real-environments/REQ-028.feature` | UC-019 Publicar una versión | - | - | - | - | tests/environments/test_req_028_version.py | Implemented |
+| REQ-029 | - | `features/real-environments/REQ-029.feature` | UC-020 Aprobar los cambios de un entorno | - | - | - | - | tests/emulator/test_req_031_account.py, tests/environments/test_req_029_plan.py, tests/environments/test_req_030_machine.py | Implemented |
+| REQ-030 | - | `features/real-environments/REQ-030.feature` | UC-021 Desplegar sin intervención | - | - | - | - | tests/environments/test_req_030_machine.py | Implemented |
+| REQ-031 | - | `features/real-environments/REQ-031.feature` | UC-022 Preparar un repositorio de GitHub | - | - | - | - | tests/emulator/test_req_031_account.py, tests/environments/test_req_031_github.py | Implemented |
+| REQ-032 | - | `features/real-environments/REQ-032.feature` | UC-023 Validar una versión antes de publicarla | - | - | - | - | tests/cloud/test_req_041_data.py, tests/emulator/test_req_031_account.py, tests/environments/test_req_032_mirror.py | Implemented |
+| REQ-033 | - | `features/real-environments/REQ-033.feature` | UC-024 Arreglar prod con urgencia | - | - | - | - | tests/environments/test_req_033_fixes.py | Implemented |

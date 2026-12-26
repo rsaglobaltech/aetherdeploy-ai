@@ -42,7 +42,8 @@ async def record_node(state: AetherState) -> dict:
 
 
 def _after_publishing(project: Path, version) -> list[str]:
-    said = [f"v{version.number} is in prod."]
+    said = [f"v{version.number} is in prod.",
+            "Its alerts only arrive once somebody accepts the confirmation email that AWS sends to their address."]
     origin = (version.built or {}).get("environment")
     if origin in MIRRORS:  # not when going back to a published version
         said.append(f"'{origin}' may still be running, and it costs like prod: "

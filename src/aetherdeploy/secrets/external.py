@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .detector import SecretSpec, detect_secrets
 # What the template already gives to the application, by service.
 _FROM_TEMPLATE = {"database": {"DATABASE_URL", "DB_URL", "DB_PASSWORD"}, "cache": {"REDIS_URL"}}
 _PREFIX = "AETHER_SECRET_VALUE_"
+ALERT_EMAIL = "AETHER_ALERT_EMAIL"
 
 
 def external_keys(project_path: Path, proposal) -> list[SecretSpec]:
@@ -49,20 +51,36 @@ def why_not_supplied(project_path: Path, proposal, env: str) -> str | None:
     return f"{env} needs its own {', '.join(missing)}. Set {variables} and try again.{not_prod}"
 
 
+def why_nobody_is_told(env: str) -> str | None:
+    """Prod needs somebody who learns that it fails."""
+    if env != "prod":
+        return None
+    address = os.environ.get(ALERT_EMAIL, "").strip()
+    if not address:
+        return f"prod needs an address for its alerts. Set {ALERT_EMAIL}, in GitHub as a secret of 'prod-plan', and try again."
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", address):
+        return f"{ALERT_EMAIL} is not an email address."
+    return None
+
+
 @contextmanager
 def supplied(project_path: Path, proposal, env: str):
-    """Gives the keys to the Terraform runs inside, and only to them."""
+    """Gives the keys, and in prod the address of its alerts, to the Terraform runs inside, and only to them."""
     values = {spec.name: value for spec in external_keys(project_path, proposal) if (value := value_for(spec.name, env))}
     if values:
         os.environ["TF_VAR_app_secrets"] = json.dumps(values)
+    os.environ.pop("TF_VAR_alert_email", None)  # release and hotfix never send one
+    if env == "prod" and os.environ.get(ALERT_EMAIL):
+        os.environ["TF_VAR_alert_email"] = os.environ[ALERT_EMAIL].strip()
     try:
         yield
     finally:
         os.environ.pop("TF_VAR_app_secrets", None)
+        os.environ.pop("TF_VAR_alert_email", None)
 
 
 def redact(text: str) -> str:
     for name, value in os.environ.items():
-        if name.startswith(_PREFIX) and len(value) >= 4:
-            text = text.replace(value, "[REDACTED]")
+        if (name.startswith(_PREFIX) or name == ALERT_EMAIL) and len(value.strip()) >= 4:
+            text = text.replace(value.strip(), "[REDACTED]")
     return text

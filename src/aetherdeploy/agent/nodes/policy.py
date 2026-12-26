@@ -4,10 +4,10 @@ Runs after generation and before the image build. The placement is deliberate:
 catching ``S3 public`` / ``IAM *:*`` / ``0.0.0.0/0`` violations before pushing
 a 400 MB image saves time, registry storage, and a chunk of ECR cost.
 
-Hard policy failures end the deploy. They can be acknowledged on a per-rule
-basis via ``AETHER_ALLOW_POLICY`` (comma-separated rule IDs). The acknowledged
-rules stay in the report so the audit log records what was overridden — only
-the block decision is bypassed.
+Hard policy failures end the deploy. In a real environment a rule is only
+accepted by an exception written in the repository, with its reason and its
+date: ``guards.enforced_policy_node`` passes them. Accepted rules stay in the
+report — only the block decision is bypassed.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 from ...policy import PolicyResult, run_policy_gate
+from ...policy.exceptions import HOW
 from ...projects import terraform_folder
 from ..context import _emitter_var
 from ..state import AetherState
@@ -53,8 +54,8 @@ def _format_blockers(result: PolicyResult, limit: int = 10) -> str:
     return "\n".join(lines)
 
 
-async def policy_node(state: AetherState) -> dict:
-    """Runs Checkov + tfsec on every generated Terraform directory."""
+async def policy_node(state: AetherState, accepted: list[str] | None = None) -> dict:
+    """Runs Checkov + tfsec on every generated Terraform directory; ``accepted`` rules do not block."""
     emit = _emitter_var.get()
 
     if _is_disabled():
@@ -69,7 +70,7 @@ async def policy_node(state: AetherState) -> dict:
     if not envs:
         return {"current_step": "policy_skipped"}
 
-    allowlist = _allowlist_from_env()
+    allowlist = _allowlist_from_env() if accepted is None else accepted
     aggregate: dict[str, dict] = {}
     blocking_envs: list[str] = []
     blocking_rules: set[str] = set()
@@ -111,8 +112,7 @@ async def policy_node(state: AetherState) -> dict:
             "policy_results": aggregate,
             "errors": [
                 *state.get("errors", []),
-                f"Policy gate blocked: {', '.join(blocking_envs)} ({', '.join(sorted(blocking_rules))}). Set AETHER_ALLOW_POLICY=<rule_id,...> "
-                "to override specific rules (logged for audit).",
+                f"Policy gate blocked: {', '.join(blocking_envs)} ({', '.join(sorted(blocking_rules))}). {HOW}",
             ],
             "messages": new_messages,
         }

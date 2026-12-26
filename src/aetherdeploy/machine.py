@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .agent.nodes.execution import _redact_secrets
+from .agent.nodes.execution import _redact_secrets, risks_of
 from .environments import REAL_ENVIRONMENTS
 from .versions import GitError, current_branch, git, version_of
 
@@ -15,15 +15,19 @@ def result_of(state: dict) -> dict:
     done = outcome.environments if outcome else {}
     project, plans = Path(state.get("project_path") or "."), state.get("plans") or {}
     planned = state.get("current_step") == "plan_waiting"
+    risks = {env: risks_of(state, env) for env in state.get("target_environments") or []}
     environments = [
         {
             "environment": env,
             "success": bool(done.get(env, {}).get("success")) and not state.get("errors"),
             "deployed": bool(done.get(env, {}).get("success")) and not (planned and env in plans),
             "address": next(iter(done.get(env, {}).get("endpoints") or []), None),
+            "dashboard": done.get(env, {}).get("dashboard"),
             "image": done.get(env, {}).get("running_image"),
             "plan": plans.get(env, {}).get("id"),
             "summary": plans.get(env, {}).get("summary"),
+            "exceptions": risks[env]["exceptions"],
+            "pending_vulnerabilities": risks[env]["pending_vulnerabilities"],
             **_version(project, env, (state.get("versions") or {}).get(env)),
         }
         for env in state.get("target_environments") or []

@@ -63,6 +63,8 @@ azure = [
 dev = [
     { name = "moto", extra = ["all"] },
     { name = "mypy" },
+    { name = "opentelemetry-exporter-otlp" },
+    { name = "opentelemetry-sdk" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "responses" },
@@ -80,6 +82,7 @@ otel = [
 [package.metadata]
 requires-dist = [
     { name = "aetherdeploy", extras = ["aws", "gcp", "azure", "otel"], marker = "extra == 'all'" },
+    { name = "aetherdeploy", extras = ["otel"], marker = "extra == 'dev'" },
     { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.16" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.34" },
     { name = "docker", specifier = ">=7.0" },

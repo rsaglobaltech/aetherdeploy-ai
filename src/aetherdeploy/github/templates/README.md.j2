@@ -53,11 +53,13 @@ Whoever can write in the repository can run **AetherDeploy apply**. An agent tha
 uses your session of `gh` can too: give it a token without permission to run
 workflows.
 
-[% if secrets %]
-### 3. Supply the keys of external services
+### 3. Supply the secrets
 
-As secrets of each environment of GitHub, never of the whole repository. `release`
-and `hotfix` need their own, not the ones of `prod`.
+As secrets of each environment of GitHub, never of the whole repository. The keys of
+external services are different for each one: `release` and `hotfix` need their own, not
+the ones of `prod`. `[[ alert_email ]]` is the address that learns when `prod` fails;
+without it `prod` is not deployed. AWS sends it an email to confirm: until somebody accepts
+it, no alert arrives.
 
 | Environment of GitHub | Secrets |
 |---|---|
@@ -65,7 +67,6 @@ and `hotfix` need their own, not the ones of `prod`.
 | `[[ environment ]]` | [% for name in names %]`[[ name ]]`[[ "" if loop.last else ", " ]][% endfor %] |
 [% endfor %]
 
-[% endif %]
 ## What to know
 
 - These files keep the identity `[[ subject ]]`. If you rename or transfer the

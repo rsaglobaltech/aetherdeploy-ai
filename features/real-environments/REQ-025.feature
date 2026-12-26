@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: La rama decide el entorno
 
   @REQ-025

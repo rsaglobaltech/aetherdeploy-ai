@@ -1,4 +1,3 @@
-@change:fase-3-entornos-y-versiones
 Feature: Se aplica el plan aprobado
 
   @REQ-029
