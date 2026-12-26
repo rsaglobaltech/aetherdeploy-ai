@@ -214,9 +214,11 @@ class Conversation:
             self.say(
                 "Which environment?\n"
                 "  **local** — Docker and AWS Emulator on this machine\n"
-                "  **feature** — real cloud infrastructure\n"
-                "  **hotfix** — real cloud infrastructure\n"
-                "  **prod** — real cloud infrastructure\n"
+                "  **feature** — AWS, one for each branch feature/xxx or bugfix/xxx\n"
+                "  **integration** — AWS, what a branch release/X.Y.Z has gathered\n"
+                "  **release** — AWS, a mirror of prod to validate release/X.Y.Z\n"
+                "  **hotfix** — AWS, a mirror of prod to validate hotfix/X.Y.Z\n"
+                "  **prod** — AWS, a tag vX.Y.Z of main\n"
                 "Type cancel to stop."
             )
             return
@@ -317,6 +319,9 @@ class Conversation:
             "dry_run": bool(state.get("dry_run") if request.dry_run is None else request.dry_run),
             "architecture_proposal": proposal,
             "deployment_result": None,
+            "plans": {},
+            "plan_approved": None,
+            "approved_plans": {},
             "promoted_to_prod": None,
             "errors": [],
             "user_approved": request.action == "plan" or already_approved,
@@ -341,6 +346,10 @@ class Conversation:
         })
 
     async def on_confirm(self, approved: bool) -> None:
+        if "plan_approval" in self.waiting_for:
+            self.graph.update_state(self.config, {"plan_approved": approved})
+            await self.run(None)
+            return
         if "confirmation" not in self.waiting_for:
             self.say("There is no proposal waiting for approval.")
             return
@@ -365,7 +374,10 @@ class Conversation:
 
     async def on_promote(self, promote: bool) -> None:
         if "promotion" not in self.waiting_for:
-            self.say("There is nothing waiting to be promoted.")
+            if {"feature", "integration"} & set(self.state.get("target_environments") or []):
+                self.say("This environment cannot be promoted to prod: the version must pass through release or hotfix first.")
+            else:
+                self.say("There is nothing waiting to be promoted.")
             return
         self.graph.update_state(self.config, {"promoted_to_prod": promote})
         if promote:
@@ -496,9 +508,13 @@ class Conversation:
         if "promotion" in waiting:
             self.emit({
                 "type": "waiting_promotion",
-                "message": "Your app is running in the feature environment. Promote to production?",
+                "message": "The version is validated. To publish it in prod, first merge it into main and create its tag vX.Y.Z there. Publish it now?",
                 "endpoints": result.endpoints if result else [],
             })
+            return
+        if "plan_approval" in waiting:
+            self.emit({"type": "waiting_confirmation",
+                       "message": f"Do you want to apply exactly this plan in {', '.join(state['plans'])}?"})
             return
         if waiting:
             self.ask_approval()
@@ -644,6 +660,7 @@ def _step_to_agent_state(step: str) -> str:
         "generation_done": "deploying",
         "plan_ready": "success",
         "deployed": "success",
+        "plan_approved": "deploying",
         "destroyed": "success",
         "deploy_error": "error",
         "promote_approved": "deploying",

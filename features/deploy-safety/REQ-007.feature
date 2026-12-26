@@ -1,3 +1,4 @@
+@change:fase-3-entornos-y-versiones
 Feature: Sin escáner no hay despliegue real
 
   @REQ-007
@@ -25,3 +26,9 @@ Feature: Sin escáner no hay despliegue real
     When el sistema comprueba las políticas
     Then el despliegue se detiene
     And el mensaje nombra CKV_AWS_260
+
+  @REQ-007
+  Scenario: Release sin escáner se detiene
+    Given que ni Checkov ni tfsec están instalados
+    When la persona pide desplegar en release
+    Then el despliegue se detiene antes de crear la imagen

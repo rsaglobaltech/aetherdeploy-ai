@@ -12,6 +12,7 @@ from rich.console import Console
 
 from .agent.graph import build_graph
 from .agent.state import AetherState
+from .config import get_config
 from .credentials import (
     delete_credential as _delete_credential,
     hydrate_environment as _hydrate_environment,
@@ -20,6 +21,8 @@ from .credentials import (
     save_credential as _save_credential,
 )
 from .environments import ENVIRONMENT_CHOICES, InvalidTargetError, validate_environments, validate_provider
+from .machine import refused, result_of, write as write_result
+from .versions import why_not_merge
 from .observability import log_event, setup_logging
 from .output.renderer import Renderer
 
@@ -101,20 +104,70 @@ def creds_delete(
 
 
 # ---------------------------------------------------------------------------
+# GitHub sub-app
+# ---------------------------------------------------------------------------
+
+github_app = typer.Typer(help="Prepare a project so that GitHub deploys it without stored keys.")
+app.add_typer(github_app, name="github")
+
+
+@github_app.callback()
+def _github_callback() -> None:
+    """Keeps `init` as a subcommand although it is the only one."""
+
+
+@github_app.command("init")
+def github_init(
+    test_account: str = typer.Option(..., "--test-account", help="AWS account of feature and integration (12 digits)"),
+    prod_account: str = typer.Option(..., "--prod-account", help="AWS account of release, hotfix and prod (12 digits)"),
+    project: str = typer.Option(".", "--project", "-p", help="Path to the repository"),
+    repo: Optional[str] = typer.Option(None, "--repo", help="owner/name in GitHub; by default, the remote 'origin'"),
+    aetherdeploy_commit: Optional[str] = typer.Option(
+        None, "--aetherdeploy-commit", help="Commit of AetherDeploy the workflows install; by default, the one running"),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Replace also the files somebody changed, losing those changes"),
+):
+    """Write the workflows and the AWS permissions of a repository. Changes nothing in AWS nor in GitHub."""
+    from .github import setup
+
+    try:
+        written = setup.init(Path(project).resolve(), {"test": test_account, "prod": prod_account},
+                             repo, aetherdeploy_commit, overwrite)
+    except setup.SetupError as exc:
+        console.print(str(exc), style="red", markup=False)
+        raise typer.Exit(1) from exc
+    for name in written:
+        console.print(f"  {name}", markup=False)
+    console.print("\nNothing changed in AWS nor in GitHub. The next steps are in .github/aetherdeploy/README.md.", markup=False)
+
+
+# ---------------------------------------------------------------------------
 # CLI commands
 # ---------------------------------------------------------------------------
 
-def _require_target(envs: list[str] | None, provider: str | None) -> list[str]:
+# Real environments that a machine deploys without a person approving the proposal.
+_WITHOUT_APPROVAL = ("local", "feature", "integration")
+
+
+def _refuse(message: str, machine: bool, result_file: Path | None = None) -> typer.Exit:
+    """Ends a run that did nothing, saying why."""
+    console.print(message, style="red", markup=False)
+    if machine:
+        write_result(refused(message), result_file)
+    return typer.Exit(2)
+
+
+def _require_target(envs: list[str] | None, provider: str | None, machine: bool = False,
+                    result_file: Path | None = None) -> list[str]:
     """Asks for the environment when it is missing and refuses an unknown target."""
+    if machine and not envs:
+        raise _refuse(f"Missing --env. Environments: {ENVIRONMENT_CHOICES}.", machine, result_file)
     try:
         validate_provider(provider)
         if not envs:
             envs = [typer.prompt(f"Which environment? ({ENVIRONMENT_CHOICES})").strip()]
         return validate_environments(envs)
     except InvalidTargetError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(2) from exc
-
+        raise _refuse(str(exc), machine, result_file) from exc
 
 
 @app.command()
@@ -128,10 +181,23 @@ def deploy(
         False, "--persist",
         help="Persist agent state to ~/.aetherdeploy/agent.sqlite so the session can be resumed.",
     ),
+    plan_only: bool = typer.Option(
+        False, "--plan-only", help="release, hotfix and prod: calculate and keep the plan, without applying it"),
+    non_interactive: bool = typer.Option(
+        False, "--non-interactive", help="Never ask: end with an error when a decision is missing, and with a JSON result"),
+    result_file: Optional[Path] = typer.Option(None, "--result-file", help="With --non-interactive: also write the JSON result here"),
 ):
     """Deploy a project to the cloud using natural language."""
     log_path = setup_logging()
-    env = _require_target(env, provider)
+    env = _require_target(env, provider, non_interactive, result_file)
+    need_plan = [name for name in env if name not in _WITHOUT_APPROVAL]
+    if plan_only and len(need_plan) < len(env):
+        raise _refuse("--plan-only is for release, hotfix and prod.", non_interactive, result_file)
+    if non_interactive and need_plan and not plan_only and not dry_run:
+        name = need_plan[0]
+        raise _refuse(
+            f"{name} needs a plan approved by a person, and there is none. Calculate it with --plan-only, read it, "
+            f"and apply it with: aetherdeploy apply <plan> --env {name}", non_interactive, result_file)
     if persist:
         from .agent.graph import _ENV_PERSIST_PATH, default_checkpoint_path
         os.environ[_ENV_PERSIST_PATH] = str(default_checkpoint_path())
@@ -145,7 +211,54 @@ def deploy(
         persist=persist,
         log_file=str(log_path),
     )
-    asyncio.run(_deploy_async(instruction, project, provider, env, dry_run, persist))
+    _run(_deploy_async(instruction, project, provider, env, dry_run, persist, plan_only=plan_only,
+                       machine=non_interactive, result_file=result_file), non_interactive, result_file)
+
+
+def _run(deployment, machine: bool, result_file: Path | None) -> None:
+    """A machine always gets a result, even when something unexpected fails."""
+    try:
+        asyncio.run(deployment)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        if not machine:
+            raise
+        log_event("cli.deploy.error", level="ERROR", error_type=type(exc).__name__, error=str(exc))
+        write_result(refused(f"Unexpected error: {exc}"), result_file)
+        raise typer.Exit(1) from exc
+
+
+@app.command()
+def apply(
+    plan: str = typer.Argument(..., help="The plan you read and approve, as --plan-only named it"),
+    env: str = typer.Option(..., "--env", "-e", help="Environment of the plan: release, hotfix or prod"),
+    project: str = typer.Option(".", "--project", "-p", help="Path to the project"),
+    provider: Optional[str] = typer.Option(None, "--provider", help="Cloud provider (aws/gcp/azure)"),
+    non_interactive: bool = typer.Option(False, "--non-interactive", help="Never ask, and end with a JSON result"),
+    result_file: Optional[Path] = typer.Option(None, "--result-file", help="With --non-interactive: also write the JSON result here"),
+):
+    """Apply exactly a plan that was calculated before. Running this approves it."""
+    log_path = setup_logging()
+    if env in _WITHOUT_APPROVAL:
+        raise _refuse("Only release, hotfix and prod have plans to approve.", non_interactive, result_file)
+    envs = _require_target([env], provider, non_interactive, result_file)
+    log_event("cli.apply.start", plan=plan, project=project, environments=envs, log_file=str(log_path))
+    _run(_deploy_async("apply an approved plan", project, provider, envs, False, approved_plans={env: plan},
+                       machine=non_interactive, result_file=result_file), non_interactive, result_file)
+
+
+@app.command("check-pr")
+def check_pr(
+    head: str = typer.Option(..., "--head", help="Branch of the pull request"),
+    base: str = typer.Option(..., "--base", help="Branch it goes to"),
+):
+    """Check that a pull request goes where its branch belongs."""
+    problem = why_not_merge(head, base)
+    if problem:
+        console.print(problem, style="red", markup=False)
+        raise typer.Exit(1)
+    console.print(f"{head} can go to {base}.", markup=False)
 
 
 @app.command()
@@ -153,6 +266,12 @@ def destroy(
     project: str = typer.Option(".", "--project", "-p", help="Path to the project"),
     provider: Optional[str] = typer.Option(None, "--provider", help="Cloud provider (aws/gcp/azure)"),
     env: Optional[list[str]] = typer.Option(None, "--env", "-e", help=f"Environment to destroy: {ENVIRONMENT_CHOICES}"),
+    closed_branch: Optional[str] = typer.Option(
+        None, "--closed-branch",
+        help="Branch of a closed pull request: destroys its feature environment without asking",
+    ),
+    confirm: Optional[str] = typer.Option(None, "--confirm", help="The name of the environment, typed by the person who confirms it"),
+    branch: Optional[str] = typer.Option(None, "--branch", help="With --env integration: the branch release/X.Y.Z it belongs to"),
 ):
     """Destroy all resources and applications created by AetherDeploy."""
     log_path = setup_logging()
@@ -166,17 +285,18 @@ def destroy(
     )
 
     confirmations: dict[str, str] = {}
-    for name in env:
+    for name in env if closed_branch is None else []:
         console.print(
             f"\n[bold red]WARNING:[/bold red] this permanently destroys the [yellow]{name}[/yellow] environment."
         )
-        typed = typer.prompt(f"Type {name} to confirm", default="", show_default=False).strip()
+        typed = confirm if confirm is not None else typer.prompt(
+            f"Type {name} to confirm", default="", show_default=False).strip()
         if typed != name:
             console.print("[dim]Destroy cancelled. Nothing was destroyed.[/dim]")
-            raise typer.Exit(0)
+            raise typer.Exit(0 if confirm is None else 1)
         confirmations[name] = typed
 
-    asyncio.run(_destroy_async(project, provider, env, confirmations))
+    asyncio.run(_destroy_async(project, provider, env, confirmations, closed_branch, branch))
 
 
 @app.command(name="stream", hidden=True)
@@ -471,6 +591,10 @@ async def _deploy_async(
     envs: list[str],
     dry_run: bool,
     persist: bool = False,
+    plan_only: bool = False,
+    approved_plans: dict[str, str] | None = None,
+    machine: bool = False,
+    result_file: Path | None = None,
 ) -> None:
     graph = build_graph()
     thread_id = str(uuid4())
@@ -483,6 +607,8 @@ async def _deploy_async(
         "target_environments": envs,
         "preferred_provider": provider,
         "dry_run": dry_run,
+        "plan_only": plan_only,
+        "approved_plans": approved_plans or {},
         "requested_action": "deploy",
         "messages": [{"role": "user", "content": instruction}],
         "current_step": "start",
@@ -501,31 +627,44 @@ async def _deploy_async(
 
     async for event in graph.astream(initial_state, config):
         _handle_event(event)
-    await _finish(graph, config)
+    # A plan-only run changes nothing, and an approved plan was already decided.
+    await _finish(graph, config, True if machine or plan_only or approved_plans else None, machine=machine, result_file=result_file)
 
 
 def _said_yes(answer: str) -> bool:
     return answer.strip().lower() in ("y", "yes", "s", "si", "sí")
 
 
-async def _finish(graph, config: dict, first_answer: bool | None = None) -> None:
+async def _finish(graph, config: dict, first_answer: bool | None = None, machine: bool = False,
+                  result_file: Path | None = None) -> None:
     """Answers the pending approvals of a session and runs it to its end.
 
-    ``first_answer`` replaces only the first question; later ones are asked.
+    ``first_answer`` replaces only the first question; later ones are asked, or
+    answered with no when there is only a ``machine``.
     """
     while graph.get_state(config).next:
         snapshot = graph.get_state(config)
         values = snapshot.values
-        answer, first_answer = first_answer, None
+        answer, first_answer = first_answer, False if machine else None
 
         if "promotion" in snapshot.next:
             result = values.get("deployment_result")
             endpoints = ", ".join(result.endpoints) if result else ""
-            console.print("\n[bold green]✓ Your app is running in the feature environment.[/bold green]")
+            validated_in = ", ".join(values["target_environments"])
+            console.print(f"\n[bold green]✓ The version is validated in {validated_in}.[/bold green]")
             console.print(f"  Endpoints: [cyan]{endpoints or '—'}[/cyan]")
             if answer is None:
-                answer = _said_yes(typer.prompt("\nPromote to real production?", default="n"))
+                try:
+                    answer = _said_yes(typer.prompt(
+                        "\nPublish it in prod? Merge it into main and create its tag vX.Y.Z there before answering", default="n"))
+                except typer.Abort:  # nobody to answer: what was asked for is already deployed
+                    answer = False
             graph.update_state(config, {"promoted_to_prod": answer})
+        elif "plan_approval" in snapshot.next:
+            if answer is None:
+                targets = ", ".join(values["plans"])
+                answer = _said_yes(typer.prompt(f"\nDo you want to apply exactly this plan in {targets}?", default="n"))
+            graph.update_state(config, {"plan_approved": answer})
         else:
             proposal = values.get("architecture_proposal")
             if proposal:
@@ -541,15 +680,24 @@ async def _finish(graph, config: dict, first_answer: bool | None = None) -> None
         async for event in graph.astream(None, config):
             _handle_event(event)
 
-    _report(graph.get_state(config).values)
+    final = graph.get_state(config).values
+    try:
+        _report(final)
+    finally:
+        if machine:
+            write_result(result_of(final), result_file)
 
 
 def _report(final: dict) -> None:
     """Shows how the session ended; a failure leaves a non-zero exit code."""
     result = final.get("deployment_result")
-    if result:
+    if result and not str(final.get("current_step", "")).startswith("plan_"):
         renderer.render_deployment_result(result)
-    if final.get("current_step") in ("rejected", "promote_rejected"):
+    if final.get("current_step") in ("rejected", "promote_rejected", "plan_rejected"):
+        return
+    if final.get("current_step") == "plan_waiting" and final.get("plan_only"):
+        for env, plan in final["plans"].items():
+            console.print(f"To apply it: aetherdeploy apply {plan['id']} --env {env}", markup=False, soft_wrap=True)
         return
     if result is None or not result.success or final.get("errors"):
         for error in final.get("errors") or []:
@@ -562,12 +710,16 @@ async def _destroy_async(
     provider: str | None,
     envs: list[str],
     confirmations: dict[str, str],
+    closed_branch: str | None = None,
+    branch: str | None = None,
 ) -> None:
     """Destroy infrastructure by running terraform destroy for each environment."""
     project_path = Path(project)
     tf_base = project_path / ".aetherdeploy" / "terraform"
 
-    if not tf_base.exists() and envs != ["local"]:
+    # With the state in AWS, nothing generated here is needed to destroy.
+    only_here = get_config().state_backend != "remote"
+    if only_here and not tf_base.exists() and envs != ["local"] and closed_branch is None:
         console.print(
             f"[yellow]No .aetherdeploy/terraform directory found in {project}.[/yellow]\n"
             "Nothing was destroyed."
@@ -594,6 +746,8 @@ async def _destroy_async(
         "dry_run": False,
         "requested_action": "destroy",
         "destroy_confirmations": confirmations,
+        "closed_branch": closed_branch,
+        "destroy_branch": branch,
         "messages": [],
         "current_step": "start",
         "errors": [],

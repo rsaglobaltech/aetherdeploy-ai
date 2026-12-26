@@ -1,3 +1,5 @@
+{% include "aws/shared/app_secrets.tf.j2" %}
+
 # ── Application ──────────────────────────────────────────────────────────────
 resource "aws_security_group" "app" {
   name        = "${var.project_name}-${var.environment}-app"
@@ -38,6 +40,9 @@ data "aws_iam_policy_document" "ecs_tasks" {
 resource "aws_iam_role" "ecs_execution" {
   name               = "${var.project_name}-${var.environment}-ecs-exec"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+  {% if permissions_boundary %}
+  permissions_boundary = "{{ permissions_boundary }}"
+  {% endif %}
 }
 
 resource "aws_iam_role_policy_attachment" "ecs_execution" {
@@ -49,6 +54,9 @@ resource "aws_iam_role_policy_attachment" "ecs_execution" {
 resource "aws_iam_role" "app" {
   name               = "${var.project_name}-${var.environment}-app"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+  {% if permissions_boundary %}
+  permissions_boundary = "{{ permissions_boundary }}"
+  {% endif %}
 }
 
 resource "aws_ecs_cluster" "main" {
@@ -97,6 +105,10 @@ resource "aws_ecs_task_definition" "app" {
       { name = "DB_PASSWORD", valueFrom = aws_secretsmanager_secret.db_password.arn },
       { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.db_url.arn },
       {% endif %}
+      {% for secret in app_secrets %}
+      # The version is part of the definition: a new key restarts the application with it.
+      { name = "{{ secret.name }}", valueFrom = "${aws_secretsmanager_secret.{{ secret.aws_resource_name() }}.arn}:::${aws_secretsmanager_secret_version.{{ secret.aws_resource_name() }}.version_id}" },
+      {% endfor %}
     ]
     logConfiguration = {
       logDriver = "awslogs"
@@ -113,7 +125,7 @@ resource "aws_ecs_service" "app" {
   name                              = "${var.project_name}-${var.environment}"
   cluster                           = aws_ecs_cluster.main.id
   task_definition                   = aws_ecs_task_definition.app.arn
-  desired_count                     = {{ 2 if environment == "prod" else 1 }}
+  desired_count                     = {{ 2 if like_prod else 1 }}
   launch_type                       = "FARGATE"
   health_check_grace_period_seconds = 60
   # The emulator does not run the container: locally the application runs in Docker.
@@ -149,13 +161,16 @@ resource "aws_ecs_service" "app" {
     aws_rds_cluster_instance.main,
     aws_secretsmanager_secret_version.db_url,
     {% endif %}
+    {% if app_secrets %}
+    aws_iam_role_policy.read_app_secrets,
+    {% endif %}
   ]
 }
 
 {% if autoscaling %}
 resource "aws_appautoscaling_target" "ecs" {
-  max_capacity       = {{ 10 if environment == "prod" else 3 }}
-  min_capacity       = {{ 2 if environment == "prod" else 1 }}
+  max_capacity       = {{ 10 if like_prod else 3 }}
+  min_capacity       = {{ 2 if like_prod else 1 }}
   resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.app.name}"
   scalable_dimension = "ecs:service:DesiredCount"
   service_namespace  = "ecs"

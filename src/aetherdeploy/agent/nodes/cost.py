@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 
 from ...cost import CostReport, run_infracost
+from ...projects import terraform_folder
 from ..context import _emitter_var
 from ..state import AetherState
 
@@ -68,7 +69,7 @@ async def cost_node(state: AetherState) -> dict:
     emit({"type": "progress", "step": "cost_start", "percentage": 67})
 
     for env in envs:
-        tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+        tf_dir = terraform_folder(project_path, env)
         if not tf_dir.exists():
             aggregate[env] = {"skipped": True, "reason": "no terraform directory"}
             continue

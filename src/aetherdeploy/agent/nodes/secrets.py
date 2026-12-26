@@ -21,8 +21,10 @@ from ...secrets import (
     detect_secrets,
     generate_secrets_tf,
 )
+from ...secrets.external import value_for
 from ...secrets.generator import write_secrets_tf
 from ...secrets.provisioner import provision_aws_secret_values
+from ...projects import environment_label, resource_project, terraform_folder
 from ..context import _emitter_var
 from ..state import AetherState
 
@@ -37,10 +39,6 @@ def _is_disabled() -> bool:
 def _envs_to_handle(state: AetherState) -> list[str]:
     envs = state.get("target_environments") or []
     return [env for env in envs if env not in SKIP_ENVS]
-
-
-def _project_slug(project_path: Path) -> str:
-    return project_path.resolve().name.lower().replace(" ", "-").replace("_", "-") or "app"
 
 
 async def secrets_node(state: AetherState) -> dict:
@@ -60,7 +58,6 @@ async def secrets_node(state: AetherState) -> dict:
 
     proposal = state.get("architecture_proposal")
     provider = (getattr(proposal, "provider", "") or "").lower() if proposal else "aws"
-    project_name = _project_slug(project_path)
 
     envs = _envs_to_handle(state)
     if not envs:
@@ -79,12 +76,14 @@ async def secrets_node(state: AetherState) -> dict:
     results: dict[str, dict] = {}
 
     for env in envs:
-        tf_dir = project_path / ".aetherdeploy" / "terraform" / env
+        label = environment_label(project_path, env)
+        project_name = resource_project(project_path, label)
+        tf_dir = terraform_folder(project_path, env)
         if not tf_dir.exists():
             results[env] = {"skipped": True, "reason": "no terraform directory"}
             continue
 
-        hcl = generate_secrets_tf(provider, specs, project_name=project_name, environment=env)
+        hcl = generate_secrets_tf(provider, specs, project_name=project_name, environment=label)
         written_path = write_secrets_tf(hcl, tf_dir)
 
         env_data: dict = {
@@ -100,7 +99,9 @@ async def secrets_node(state: AetherState) -> dict:
         # provider has a runtime backend, write them. Without values the tf
         # resources still get created (containers) so the operator can fill them
         # later via the CLI or console — that path is documented in the README.
-        if provider == "aws":
+        if provider == "aws" and (state.get("versions") or {}).get(env):
+            env_data["provisioned"] = []  # nothing changes until the plan is approved: Terraform writes them then
+        elif provider == "aws":
             any_value_set = any(os.environ.get(f"AETHER_SECRET_VALUE_{s.name.upper()}") for s in specs)
             if any_value_set:
                 region = getattr(proposal, "region", None) or "us-east-1"
@@ -112,7 +113,7 @@ async def secrets_node(state: AetherState) -> dict:
                 provision = provision_aws_secret_values(
                     specs,
                     project_name=project_name,
-                    environment=env,
+                    environment=label,
                     region=region,
                 )
                 env_data["provisioned"] = [r.to_dict() for r in provision]
@@ -123,9 +124,8 @@ async def secrets_node(state: AetherState) -> dict:
                         "role": "assistant",
                         "content": f"  • {r.name}: {r.status}" + (f" ({r.error})" if r.error else ""),
                     })
-            else:
+            elif missing := [s.name for s in specs if not value_for(s.name, env)]:
                 env_data["provisioned"] = []
-                missing = [s.name for s in specs]
                 emit({
                     "type": "message",
                     "role": "assistant",
@@ -135,6 +135,8 @@ async def secrets_node(state: AetherState) -> dict:
                         "Populate them later via AWS CLI / console or rerun with values set."
                     ),
                 })
+            else:
+                env_data["provisioned"] = []  # Terraform writes them when it applies
 
         results[env] = env_data
 

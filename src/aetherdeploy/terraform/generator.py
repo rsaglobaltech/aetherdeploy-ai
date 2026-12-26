@@ -7,7 +7,9 @@ from pathlib import Path
 
 import jinja2
 
+from ..environments import MIRRORS
 from ..models import ArchitectureProposal
+from ..secrets.detector import SecretSpec
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 
@@ -61,8 +63,17 @@ class TerraformGenerator:
         environment: str = "prod",
         backend_config: dict | None = None,
         app: AppRuntime = AppRuntime(),
+        label: str | None = None,
+        app_secrets: list[SecretSpec] | None = None,
+        copy_of: str | None = None,
+        permissions_boundary: str | None = None,
     ) -> dict[str, str]:
-        """Retorna {filename: hcl_content} para todos los ficheros a escribir."""
+        """Retorna {filename: hcl_content} para todos los ficheros a escribir.
+
+        ``app_secrets`` son las claves externas que recibe la aplicación;
+        ``copy_of``, la base de datos de prod que copian release y hotfix;
+        ``permissions_boundary``, lo más que pueden hacer sus roles de AWS.
+        """
         service_names = {svc.purpose for svc in proposal.services}
         compute_svc = next((s for s in proposal.services if s.purpose == "compute"), None)
         by_purpose = {svc.purpose: svc.terraform_resource for svc in proposal.services}
@@ -71,6 +82,13 @@ class TerraformGenerator:
             "proposal": proposal,
             "project_name": project_name,
             "environment": environment,
+            "label": label or environment,
+            "like_prod": environment == "prod" or environment in MIRRORS,
+            "mirror": environment in MIRRORS,
+            "copy_of": copy_of,
+            "permissions_boundary": permissions_boundary,
+            "app_secrets": app_secrets or [],
+            "secrets_version": int(datetime.now(timezone.utc).timestamp()),
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "backend": backend_config,
             "app": app,
@@ -98,6 +116,11 @@ class TerraformGenerator:
             "main.tf": main_tf,
             ".terraform-version": "1.11.0\n",
         }
+
+    def generate_for_destroy(self, project_name: str, label: str, region: str, backend_config: dict | None) -> str:
+        """What Terraform needs to destroy an environment from its state alone."""
+        return self._env.get_template("aws/destroy.tf.j2").render(
+            project_name=project_name, label=label, region=region, backend=backend_config)
 
     def _resolve_template(self, proposal: ArchitectureProposal) -> str:
         """Returns the template path to use for this proposal."""

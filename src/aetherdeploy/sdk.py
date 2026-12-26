@@ -17,15 +17,21 @@ class AetherDeploy:
     Uso básico::
 
         agent = AetherDeploy()
+        async def my_plan_approval(plans: dict[str, dict]) -> bool:
+            print(plans["prod"]["summary"])
+            return input("¿Aplicar este plan? (s/n) ") == "s"
+
         result = await agent.deploy(
             project=".",
             instruction="despliega en producción",
             environments=["prod"],
             on_proposal=my_approval,
+            on_plan=my_plan_approval,
         )
         print(result.endpoints)
 
-    Un despliegue sin ``on_proposal`` no aplica nada, salvo con ``dry_run``::
+    En release, hotfix y prod hace falta además ``on_plan``, que aprueba el plan
+    exacto. Un despliegue sin ``on_proposal`` no aplica nada, salvo con ``dry_run``::
 
         async def my_approval(proposal: ArchitectureProposal) -> bool:
             print(f"Propuesta: {proposal.provider} — {proposal.total_estimated_cost}")
@@ -36,6 +42,7 @@ class AetherDeploy:
             instruction="despliega en producción",
             environments=["prod"],
             on_proposal=my_approval,
+            on_plan=my_plan_approval,  # recibe {"prod": {"id", "summary"}}
         )
     """
 
@@ -72,18 +79,21 @@ class AetherDeploy:
         dry_run: bool = False,
         on_proposal: Callable[[ArchitectureProposal], Awaitable[bool]] | None = None,
         on_promotion: Callable[[DeploymentResult], Awaitable[bool]] | None = None,
+        on_plan: Callable[[dict[str, dict]], Awaitable[bool]] | None = None,
     ) -> DeploymentResult:
         """Despliega el proyecto en los entornos especificados.
 
         Args:
             project: Ruta al directorio del proyecto.
             instruction: Instrucción en lenguaje natural.
-            environments: Obligatorio. Entre "local", "feature", "hotfix" y "prod".
+            environments: Obligatorio. Entre los de ``aetherdeploy.environments.ENVIRONMENTS``.
             dry_run: Si True, genera IaC pero no despliega.
             on_proposal: Callback async para aprobación HIL.
                          Si es None, no se aplica nada (salvo en dry_run).
-            on_promotion: Callback async que decide si promover de feature a prod.
+            on_promotion: Callback async que decide si promover de release o hotfix a prod.
                           Si es None, no se promueve.
+            on_plan: Callback async que aprueba el plan exacto de release, hotfix o prod.
+                     Recibe ``{entorno: {"id", "summary"}}``. Si es None, no se aplica.
 
         Raises:
             ValueError: si falta el entorno, o el entorno o el proveedor no son válidos.
@@ -119,6 +129,9 @@ class AetherDeploy:
             if "promotion" in snapshot.next:
                 promoted = bool(on_promotion and await on_promotion(snapshot.values["deployment_result"]))
                 self._graph.update_state(config, {"promoted_to_prod": promoted})
+            elif "plan_approval" in snapshot.next:
+                accepted = bool(on_plan and await on_plan(snapshot.values["plans"]))
+                self._graph.update_state(config, {"plan_approved": accepted})
             else:
                 proposal = snapshot.values.get("architecture_proposal")
                 approved = bool(await on_proposal(proposal)) if on_proposal else dry_run

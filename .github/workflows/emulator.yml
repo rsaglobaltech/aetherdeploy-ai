@@ -1,4 +1,4 @@
-# REQ-012 to REQ-016, REQ-020 and REQ-022: the local environment works, and every AWS template
+# REQ-012 to REQ-016, REQ-020, REQ-022 and REQ-031: the local environment works, and every AWS template
 # applies in AWS Emulator, Amazon's local emulator. No AWS account and no secret.
 #
 # Amazon publishes the emulator several times a day and offers no fixed version,
@@ -30,6 +30,7 @@ jobs:
           - { name: prod-enterprise, tests: "tests/emulator/test_req_022_prod.py -k enterprise" }
           - { name: static-site, tests: "tests/emulator/test_req_022_prod.py -k site" }
           - { name: local-deploy, tests: "tests/emulator/test_local_deploy.py" }
+          - { name: account-and-mirror, tests: "tests/emulator/test_req_031_account.py" }
     name: emulator (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20

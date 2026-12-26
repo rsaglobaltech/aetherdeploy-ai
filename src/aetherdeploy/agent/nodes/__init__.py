@@ -10,6 +10,8 @@ from .preflight import preflight_node
 from .build import build_node
 from .execution import execution_node
 from .migration import migration_node
+from .approval import plan_approval_node
+from .record import record_node
 from .promotion import promotion_node
 from .guards import credentials_node, deployable_node, enforced_policy_node, request_node
 
@@ -27,6 +29,8 @@ __all__ = [
     "execution_node",
     "migration_node",
     "promotion_node",
+    "record_node",
+    "plan_approval_node",
     "request_node",
     "credentials_node",
     "deployable_node",

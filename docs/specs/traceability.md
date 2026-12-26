@@ -13,11 +13,11 @@ Map requirements to scenarios, domain model elements, implementation artifacts, 
 | REQ-022 | - | `features/cloud-deployment/REQ-022.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_022_database.py, tests/cloud/test_req_022_doctor.py, tests/emulator/test_req_022_prod.py | Implemented |
 | REQ-023 | - | `features/cloud-deployment/REQ-023.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_023_logs.py | Implemented |
 | REQ-024 | - | `features/cloud-deployment/REQ-024.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/cloud/test_req_024_rollback.py | Implemented |
-| REQ-002 | - | `features/deploy-safety/REQ-002.feature` | UC-002 Destruir un entorno | - | - | - | `src/aetherdeploy/agent/state.py` | tests/safety/test_req_002_destroy.py | Implemented |
+| REQ-002 | - | `features/deploy-safety/REQ-002.feature` | UC-002 Destruir un entorno | - | - | - | `src/aetherdeploy/agent/state.py` | tests/environments/test_req_026_isolation.py, tests/environments/test_req_030_machine.py, tests/safety/test_req_002_destroy.py | Implemented |
 | REQ-003 | - | `features/deploy-safety/REQ-003.feature` | UC-003 Pedir una acción en lenguaje natural | - | - | - | - | tests/safety/test_req_003_unclear_phrases.py | Implemented |
 | REQ-004 | - | `features/deploy-safety/REQ-004.feature` | UC-004 Elegir el entorno | - | - | - | - | tests/safety/test_req_004_environment.py | Implemented |
 | REQ-005 | - | `features/deploy-safety/REQ-005.feature` | UC-005 Analizar un proyecto | - | - | - | - | tests/safety/test_req_005_llm_secrets.py | Implemented |
-| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_006_same_controls.py, tests/unit/test_preflight.py, tests/unit/test_secrets.py | Implemented |
+| REQ-006 | - | `features/deploy-safety/REQ-006.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/environments/test_req_030_machine.py, tests/safety/test_req_006_same_controls.py, tests/unit/test_preflight.py, tests/unit/test_secrets.py | Implemented |
 | REQ-007 | - | `features/deploy-safety/REQ-007.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_007_policy.py | Implemented |
 | REQ-008 | - | `features/deploy-safety/REQ-008.feature` | UC-006 Desplegar en un entorno real | - | - | - | - | tests/safety/test_req_008_cli.py | Implemented |
 | REQ-009 | - | `features/deploy-safety/REQ-009.feature` | UC-007 Reanudar un despliegue | - | - | - | - | tests/safety/test_req_009_resume.py | Implemented |

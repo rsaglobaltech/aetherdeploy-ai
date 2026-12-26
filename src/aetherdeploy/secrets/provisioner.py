@@ -21,7 +21,7 @@ from .detector import SecretSpec
 @dataclass
 class SecretProvisionResult:
     name: str
-    status: str                          # "written" | "missing" | "error"
+    status: str                          # "written" | "pending" | "missing" | "error"
     error: str | None = None
     secret_arn: str | None = None
 
@@ -86,6 +86,10 @@ def provision_aws_secret_values(
         try:
             response = client.put_secret_value(SecretId=secret_id, SecretString=value)
         except Exception as exc:  # noqa: BLE001
+            if (getattr(exc, "response", None) or {}).get("Error", {}).get("Code") == "ResourceNotFoundException":
+                # The first deployment: Terraform creates the secret with its value.
+                results.append(SecretProvisionResult(name=spec.name, status="pending"))
+                continue
             results.append(SecretProvisionResult(name=spec.name, status="error", error=str(exc)))
             continue
         results.append(

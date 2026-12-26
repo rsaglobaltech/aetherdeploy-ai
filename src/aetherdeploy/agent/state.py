@@ -45,6 +45,9 @@ class AetherState(TypedDict, total=False):
     # Build de imagen (MEJORAS.md §2.1) — por entorno
     image_builds: dict[str, dict]
 
+    # Versión que recibe cada entorno: release, hotfix y prod (aetherdeploy.versions.Version)
+    versions: dict
+
     # Resultado de policy gates (MEJORAS.md §3.2) — por entorno
     policy_results: dict[str, dict]
 
@@ -57,19 +60,30 @@ class AetherState(TypedDict, total=False):
     # Pre-flight quotas + IAM (MEJORAS.md §3.4)
     preflight_results: dict[str, dict]
 
-    # Bootstrap del backend remoto Terraform (MEJORAS.md §1.1) — por entorno
-    state_backends: dict[str, dict]
-
     # Resultado de migraciones DB (MEJORAS.md §2.2) — por entorno
     migration_results: dict[str, dict]
     # Targets de ECS para correr las migraciones — opcional; lo provee la CLI
     migration_targets: dict[str, dict]
+
+    # Plan de release, hotfix y prod, por entorno: {"id", "summary"}. Solo se
+    # aplica el que está en approved_plans, {entorno: id}
+    plans: dict[str, dict]
+    plan_approved: bool | None
+    plan_only: bool
+    approved_plans: dict[str, str]
+
+    # Lo que la persona debe saber o hacer después de validar o publicar
+    notes: list[str]
 
     # Ejecución
     deployment_result: DeploymentResult | None
 
     # Nombre escrito por la persona para destruir cada entorno (REQ-002)
     destroy_confirmations: dict[str, str]
+    # Rama de un pull request cerrado: destruye su entorno feature sin preguntar
+    closed_branch: str | None
+    # Rama release/X.Y.Z cuyo integration se destruye, si no es la del proyecto
+    destroy_branch: str | None
 
     # Promoción a producción (segundo HIL, tras entorno feature)
     promoted_to_prod: bool | None          # None = sin respuesta, True/False = decisión del usuario

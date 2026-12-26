@@ -1,3 +1,4 @@
+@change:fase-3-entornos-y-versiones
 Feature: Destruir exige confirmar el entorno
 
   @REQ-002
@@ -18,3 +19,9 @@ Feature: Destruir exige confirmar el entorno
     Given una confirmación pendiente para destruir hotfix
     When la persona escribe prod
     Then Terraform no ejecuta destroy en ningún entorno
+
+  @REQ-002
+  Scenario: Cerrar un pull request no destruye otro entorno
+    Given un pull request con su entorno feature, y hotfix y prod desplegados
+    When el pull request se cierra
+    Then Terraform ejecuta destroy solo en el entorno feature de ese pull request

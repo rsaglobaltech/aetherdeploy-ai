@@ -6,12 +6,12 @@ terraform {
     random = { source = "hashicorp/random", version = "~> 3.7" }
   }
   {% if backend %}
+  # backend.hcl says in which bucket: its name carries the number of the account.
   backend "s3" {
-    bucket         = "{{ backend.bucket }}"
-    key            = "{{ backend.key }}"
-    region         = "{{ backend.region }}"
-    encrypt        = true
-    dynamodb_table = "{{ backend.dynamodb_table }}"
+    key          = "{{ backend.key }}"
+    region       = "{{ backend.region }}"
+    encrypt      = true
+    use_lockfile = true
   }
   {% endif %}
 }
@@ -23,7 +23,7 @@ provider "aws" {
 
 variable "aws_region" { default = "{{ proposal.region }}" }
 variable "project_name" { default = "{{ project_name }}" }
-variable "environment" { default = "{{ environment }}" }
+variable "environment" { default = "{{ label }}" }
 
 variable "container_port" {
   type    = number
@@ -45,7 +45,7 @@ variable "container_image" {
 # 'aetherdeploy destroy' turns it off, only after a person confirms the environment.
 variable "deletion_protection" {
   type    = bool
-  default = {{ "true" if environment == "prod" else "false" }}
+  default = {{ "true" if like_prod else "false" }}
 }
 
 data "aws_availability_zones" "available" {

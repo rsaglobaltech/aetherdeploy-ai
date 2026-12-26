@@ -79,6 +79,10 @@ class TerraformRunner:
             args += [f"-var={k}={v}"]
         return self._run(args, workdir)
 
+    def show_plan(self, workdir: Path, plan: str) -> TerraformResult:
+        """What a saved plan does, in JSON. It includes values: do not show it as it is."""
+        return self._run(["show", "-json", plan], workdir, log_output=False)
+
     def output(self, workdir: Path) -> TerraformResult:
         return self._run(["output", "-json"], workdir)
 
@@ -89,7 +93,7 @@ class TerraformRunner:
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return False
 
-    def _run(self, args: list[str], workdir: Path) -> TerraformResult:
+    def _run(self, args: list[str], workdir: Path, log_output: bool = True) -> TerraformResult:
         cmd = [self._bin, *args]
         start = perf_counter()
         log_event("terraform.run.start", command=cmd, workdir=str(workdir), timeout=self._timeout)
@@ -98,6 +102,7 @@ class TerraformRunner:
                 cmd,
                 capture_output=True,
                 text=True,
+                stdin=subprocess.DEVNULL,  # a missing variable is an error, not a question
                 cwd=str(workdir),
                 env=self._env,
                 timeout=self._timeout,
@@ -129,7 +134,7 @@ class TerraformRunner:
             workdir=str(workdir),
             returncode=tf_result.returncode,
             duration_ms=round((perf_counter() - start) * 1000, 2),
-            stdout=tf_result.stdout,
+            stdout=tf_result.stdout if log_output else "(not logged)",
             stderr=tf_result.stderr,
         )
         return tf_result
@@ -193,6 +198,8 @@ class TerraformRunner:
         args = ["init", "-no-color"]
         if not backend:
             args.append("-backend=false")
+        elif (workdir / "backend.hcl").is_file():
+            args += ["-reconfigure", "-backend-config=backend.hcl"]
         return await self._run_streaming_async(args, workdir, on_line)
 
     async def plan_streaming(
@@ -201,8 +208,11 @@ class TerraformRunner:
         vars: dict | None = None,
         refresh: bool = True,
         on_line: Callable[[str], None] | None = None,
+        out: str | None = None,
     ) -> TerraformResult:
         args = ["plan", "-no-color"]
+        if out:
+            args.append(f"-out={out}")
         if not refresh:
             args.append("-refresh=false")
         for k, v in (vars or {}).items():
@@ -216,8 +226,12 @@ class TerraformRunner:
         auto_approve: bool = False,
         targets: list[str] | None = None,
         on_line: Callable[[str], None] | None = None,
+        plan: str | None = None,
     ) -> TerraformResult:
+        """``plan`` applies that file and nothing else: Terraform calculates no other."""
         args = ["apply", "-no-color"]
+        if plan:
+            return await self._run_streaming_async([*args, plan], workdir, on_line)
         if auto_approve:
             args.append("-auto-approve")
         for k, v in (vars or {}).items():
@@ -255,6 +269,7 @@ class TerraformRunner:
             cwd=str(workdir),
             env=self._env,
             start_new_session=True,
+            stdin=asyncio.subprocess.DEVNULL,
         )
         stdout_lines: list[str] = []
         stderr_lines: list[str] = []

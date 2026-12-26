@@ -1,0 +1,20 @@
+# Destroys {{ project_name }}-{{ label }} from its state: this machine never deployed it.
+terraform {
+  required_version = ">= 1.11"
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "~> 5.100" }
+    random = { source = "hashicorp/random", version = "~> 3.7" }
+  }
+  {% if backend %}
+  backend "s3" {
+    key          = "{{ backend.key }}"
+    region       = "{{ backend.region }}"
+    encrypt      = true
+    use_lockfile = true
+  }
+  {% endif %}
+}
+
+provider "aws" {
+  region = "{{ region }}"
+}

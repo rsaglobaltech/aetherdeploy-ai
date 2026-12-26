@@ -400,15 +400,14 @@ class AWSProvider(CloudProvider):
             },
         )
 
-    def get_terraform_backend_config(self, env: str, project_name: str) -> dict:
-        bucket = f"{project_name}-tfstate-{env}"
+    def get_terraform_backend_config(self, env: str, project_name: str, account: str = "") -> dict:
+        """Where the state of an environment lives. S3 names are global: the account makes them unique."""
         return {
             "backend": "s3",
-            "bucket": bucket,
-            "key": f"{project_name}/{env}/terraform.tfstate",
+            "bucket": f"{project_name[:40].rstrip('-')}-tfstate-{account}",
+            "key": f"{env}/terraform.tfstate",
             "region": self.region,
             "encrypt": True,
-            "dynamodb_table": f"{project_name}-tflock",
         }
 
     def verify_credentials(self) -> bool:

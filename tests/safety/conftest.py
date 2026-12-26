@@ -20,10 +20,13 @@ class FakeTerraform:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.fail_apply = False
+        self.fail_destroy = False
         self.outputs: dict = {}
         self.created: list[str] = []
         self.variables: dict[str, dict | None] = {}
         self.targets: list[str] = []
+        self.planned = 0
+        self.applied_plans: list[str] = []
 
     def is_available(self) -> bool:
         return True
@@ -33,8 +36,8 @@ class FakeTerraform:
 
     def _run(self, command: str, tf_dir) -> SimpleNamespace:
         self.calls.append((command, Path(tf_dir).name))
-        ok = not (command == "apply" and self.fail_apply)
-        return SimpleNamespace(ok=ok, stdout=json.dumps(self.outputs), stderr="" if ok else "Error: apply failed", returncode=0 if ok else 1)
+        ok = not (command == "apply" and self.fail_apply or command == "destroy" and self.fail_destroy)
+        return SimpleNamespace(ok=ok, stdout=json.dumps(self.outputs), stderr="" if ok else f"Error: {command} failed", returncode=0 if ok else 1)
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -48,6 +51,11 @@ class FakeTerraform:
         async def stream(tf_dir, *args, **kwargs):
             self.variables[command] = kwargs.get("vars")
             self.targets += kwargs.get("targets") or []
+            if kwargs.get("out"):
+                self.planned += 1
+                (Path(tf_dir) / kwargs["out"]).write_text(f"plan {self.planned}", encoding="utf-8")
+            if kwargs.get("plan"):
+                self.applied_plans.append((Path(tf_dir) / kwargs["plan"]).read_text(encoding="utf-8"))
             return self._run(command, tf_dir)
 
         return stream if name.endswith("_streaming") else call
@@ -76,6 +84,13 @@ def isolated(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(config_mod, "_config", None)
     yield
     config_mod._config = None
+
+
+@pytest.fixture(autouse=True)
+def any_branch(monkeypatch):
+    """These projects have no Git: tests/environments covers which branch and version goes where."""
+    monkeypatch.setattr("aetherdeploy.agent.nodes.guards.why_not_from_here", lambda path, env: None)
+    monkeypatch.setattr("aetherdeploy.agent.nodes.guards.why_not_this_version", lambda path, env, releases: (None, None))
 
 
 @pytest.fixture

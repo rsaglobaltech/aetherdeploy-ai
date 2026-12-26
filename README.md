@@ -61,11 +61,11 @@ Two **Human-in-the-Loop** checkpoints (`◉`) ensure you always approve before i
 |---|---|
 | **Natural language** | English or Spanish — slash commands optional |
 | **Cloud** | AWS. GCP and Azure are rejected until their templates work |
-| **Four environments** | `local` (Docker + AWS Emulator) · `feature`, `hotfix` and `prod` (real cloud) |
+| **Six environments** | `local` (Docker + AWS Emulator) · `feature`, `integration`, `release`, `hotfix` and `prod` (real cloud) |
 | **AI cost optimization** | LLM replaces each service with the cheapest valid alternative from a curated catalog |
 | **Stack auto-detection** | Python · Node.js · Go · Java · Dockerfile |
 | **IaC generation** | Terraform templates per cloud tier (nano → enterprise) |
-| **GitHub support** | Paste a repo URL when no local project is found |
+| **GitHub** | Workflows that deploy each branch without stored AWS keys · paste a repo URL when no local project is found |
 | **Interactive TUI** | Beautiful terminal UI built with Ink |
 | **Programmatic SDK** | Embed in your own tools with a clean Python API |
 | **OpenTelemetry** | Full tracing support with Langfuse / OTLP backends |
@@ -111,11 +111,11 @@ AETHER_DEFAULT_REGION=us-east-1
 ### 3 — Deploy
 
 ```bash
-# From your project directory
-aetherdeploy deploy "deploy this" --env prod
+# From your project directory, in a branch feature/xxx
+aetherdeploy deploy "deploy this" --env feature
 
 # Or point to a specific path / environment
-aetherdeploy deploy "ship to feature env on AWS" --project ./my-app --env feature
+aetherdeploy deploy "ship the release" --project ./my-app --env release
 
 # Preview what would happen without applying
 aetherdeploy deploy "plan prod deployment" --env prod --dry-run
@@ -175,11 +175,42 @@ All commands also work as natural language — the agent understands both.
 | Environment | What happens |
 |-------------|--------------|
 | `local` | App in Docker; its Terraform is applied in AWS Emulator. No AWS account, no cost |
-| `feature` | Real cloud infrastructure provisioned with Terraform |
-| `hotfix` | Real cloud infrastructure provisioned with Terraform |
-| `prod` | Real cloud infrastructure provisioned with Terraform |
+| `feature` | One for each branch, small, with an empty database |
+| `integration` | One for each release: everything it has gathered, together |
+| `release` | A mirror of `prod` where a planned version is validated |
+| `hotfix` | A mirror of `prod` where an urgent fix is validated |
+| `prod` | The published version |
 
 There is no default environment: AetherDeploy asks when you do not name one.
+
+### Which branch goes where
+
+The branch or the tag decides; any other is refused.
+
+| Branch or tag | Comes from | Is merged into | Environment |
+|---|---|---|---|
+| `feature/xxx`, `bugfix/xxx` | the open release | that release | `feature` |
+| `release/X.Y.Z` | `main` | `main` | `integration`, `release` |
+| `hotfix/X.Y.Z` | the tag in `prod` | `main`, then the open release | `hotfix` |
+| tag `vX.Y.Z` of `main` | | | `prod` |
+
+- `main` (or `master`) is what is in `prod`. There is no `develop`.
+- `prod` receives exactly the image or the files that were validated in `release` or `hotfix`: nothing is built again.
+- A version that lacks a fix already published is refused, and so is a tag that moved.
+- `release` and `hotfix` cost like `prod` while they exist. Their database is a **temporary copy of the one in `prod`,
+  with real data**; the cache, the queues and the files are not copied. Destroy them when you finish.
+
+### Plans
+
+`release`, `hotfix` and `prod` are only changed by a plan that a person read. It is kept encrypted for 24 hours, and
+what is applied is that plan or nothing.
+
+```bash
+aetherdeploy deploy "calculate it" --env release --plan-only   # changes nothing, and names the plan
+aetherdeploy apply <plan> --env release                        # running this approves it
+```
+
+Terraform refuses the plan if its state changed in between. It does not notice changes made by hand in the console.
 
 ### Local
 
@@ -196,7 +227,7 @@ is Amazon's local emulator; Amazon publishes no image, so the first deployment b
 
 ### Before a real deployment
 
-`feature`, `hotfix` and `prod` need, in this order: your approval, AWS credentials, secrets, policy, cost, quotas and image checks.
+Every real environment needs, in this order: your approval, AWS credentials, secrets, policy, cost, quotas and image checks.
 [Checkov](https://www.checkov.io) must be installed (`pip install checkov`); without a scanner the deployment stops.
 Rule `CKV_AWS_260` (port 80 open to the internet) always blocks; no template opens it.
 
@@ -205,7 +236,32 @@ The project also needs:
 - **One application.** A project with several (services built by Compose, or folders without a root Dockerfile) is refused.
 - **A Dockerfile**, if it has a server. The application must listen on the port in `PORT`.
 - **Its compiled files**, if it is a static site: run its build before deploying.
+- **Git**, with the branch or the tag of the environment.
+- **Its external keys**, those of its `.env.example`, such as `PAYMENTS_API_KEY`: set
+  `AETHER_SECRET_VALUE_<ENVIRONMENT>_<KEY>`. `release` and `hotfix` never take the one of `prod`. Terraform writes them in
+  Secrets Manager, and they are in no plan and in no state.
 - Terraform 1.11 or later, and `pip install "aetherdeploy[aws]"`.
+
+### From GitHub, without stored keys
+
+```bash
+aetherdeploy github init --test-account 111111111111 --prod-account 222222222222
+```
+
+It needs [`gh`](https://cli.github.com) signed in, and two AWS accounts: one for `feature` and `integration`, and another
+for `release`, `hotfix` and `prod`. It writes the workflows and the AWS permissions of your repository, and changes nothing
+in AWS nor in GitHub. The steps a person takes once are in `.github/aetherdeploy/README.md`.
+
+- A pull request gets its own environment, with its address in a comment, and closing it destroys the environment.
+- Each environment has its own permission, which reaches nothing of another. Calculating a plan has a different one, which
+  cannot apply it. A pull request from a fork gets none.
+- From then on, a deployment with credentials of the wrong account stops, also from your computer.
+- It does not replace a workflow that somebody changed, unless you add `--overwrite`.
+
+### In a script
+
+With `--non-interactive` it never asks: when a decision is missing, it ends with an error. The last line it prints, and
+`--result-file`, are a JSON result with the address, the version and the plan.
 
 ### What a server gets on AWS
 
@@ -222,25 +278,17 @@ The project also needs:
 
 ```bash
 aetherdeploy destroy --env hotfix   # asks you to type: hotfix
+aetherdeploy destroy --env integration --branch release/1.5.0
 ```
 
-In `prod`, the database and the balancer are protected against deletion. The protection is removed only after you type
-the name, and the database leaves a final snapshot. Container images stay in ECR in every environment.
+In `prod`, `release` and `hotfix`, the database and the balancer are protected against deletion. The protection is removed
+only after you type the name. In `prod` the database also leaves a final snapshot. Container images stay in ECR in every environment.
 
-### Feature → Prod promotion
+### Promotion to prod
 
-After a successful `feature` deployment you are asked:
-
-```
-✓ Your app is running in the feature environment.
-  Endpoints: https://d1abc4def.cloudfront.net
-
-Promote to real production? [y/N]
-```
-
-Promoting generates the `prod` infrastructure and runs every check above.
-
-A second HIL checkpoint keeps accidental production deployments from happening.
+After validating `release` or `hotfix` you are asked whether to promote it to `prod`. It needs its tag first: merge the
+branch into `main` and create `vX.Y.Z` there. Promoting deploys what was just validated, after every check above and
+after you approve its plan.
 
 ---
 
@@ -273,11 +321,17 @@ async def on_proposal(proposal) -> bool:
     print(f"Estimated cost: {proposal.total_estimated_cost}")
     return input("Deploy? [y/N] ") == "y"
 
+# release, hotfix and prod also need it: the exact plan
+async def on_plan(plans) -> bool:
+    print(plans["prod"]["summary"])
+    return input("Apply it? [y/N] ") == "y"
+
 result = await agent.deploy(
     project="./my-app",
     instruction="deploy to production",
     environments=["prod"],      # required
     on_proposal=on_proposal,
+    on_plan=on_plan,
 )
 print(result.endpoints)
 
@@ -308,7 +362,8 @@ src/aetherdeploy/
 │   │   ├── confirmation.py # HIL checkpoint #1
 │   │   ├── generation.py   # Terraform / Docker Compose generation
 │   │   ├── execution.py    # terraform apply / docker compose up
-│   │   └── promotion.py    # HIL checkpoint #2 (feature → prod)
+│   │   ├── approval.py     # HIL checkpoint: the exact plan
+│   │   └── promotion.py    # HIL checkpoint: release or hotfix → prod
 │   └── tools/              # Shell, filesystem, GitHub helpers
 ├── analyzers/
 │   ├── detector.py         # Multi-language topology detector
@@ -321,6 +376,7 @@ src/aetherdeploy/
 │   ├── aws/                # Service matrices + alternatives catalog
 │   ├── gcp/                # GCP service matrices
 │   └── azure/              # Azure service matrices
+├── github/                 # Workflows and AWS permissions of a repository
 ├── terraform/
 │   ├── generator.py        # Jinja2 template renderer
 │   ├── runner.py           # terraform CLI wrapper (streaming)
@@ -328,6 +384,7 @@ src/aetherdeploy/
 ├── llm/
 │   ├── anthropic.py        # Claude backend (with prompt caching)
 │   └── ollama.py           # Ollama backend (local models)
+├── versions.py             # Which branch goes where, and what each version contains
 ├── cli.py                  # Typer CLI + stream mode
 ├── cli_nlu.py              # Natural language intent detection
 ├── cli_credentials.py      # Credential validation (AWS / GCP / Azure)
@@ -352,6 +409,7 @@ All settings are prefixed with `AETHER_` and can be set in `.env` or as environm
 | `AETHER_LLM_WAIT_FOREVER` | `false` | Retry LLM indefinitely when unavailable |
 | `AETHER_DEFAULT_PROVIDER` | `aws` | Cloud provider: `aws`, `gcp`, `azure` |
 | `AETHER_DEFAULT_REGION` | `us-east-1` | Default deployment region |
+| `AETHER_STATE_BACKEND` | `remote` | Where Terraform's state lives: `remote` (S3) or `local` (this folder) |
 | `AETHER_TERRAFORM_BINARY` | `terraform` | Path to the Terraform binary |
 | `AETHER_OTEL_ENABLED` | `false` | Enable OpenTelemetry tracing |
 | `AETHER_OTEL_ENDPOINT` | `http://localhost:4317` | OTLP gRPC endpoint |

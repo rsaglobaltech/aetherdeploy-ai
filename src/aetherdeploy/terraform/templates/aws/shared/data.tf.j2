@@ -83,14 +83,27 @@ resource "aws_rds_cluster" "main" {
   skip_final_snapshot        = var.environment != "prod"
   final_snapshot_identifier  = "${var.project_name}-${var.environment}-final-${random_id.final_snapshot.hex}"
 
+  {% if copy_of %}
+  # A temporary copy of the data of prod: what is written here does not reach prod.
+  restore_to_point_in_time {
+    source_cluster_identifier  = "{{ copy_of }}"
+    restore_type               = "copy-on-write"
+    use_latest_restorable_time = true
+  }
+  {% endif %}
+  {% if mirror %}
+  # Deploying again keeps the data it was created with.
+  lifecycle { ignore_changes = [restore_to_point_in_time] }
+  {% endif %}
+
   serverlessv2_scaling_configuration {
     min_capacity = 0.5
-    max_capacity = {{ db_max if environment == "prod" else 4 }}
+    max_capacity = {{ db_max if like_prod else 4 }}
   }
 }
 
 resource "aws_rds_cluster_instance" "main" {
-  count              = {{ db_instances if environment == "prod" else 1 }}
+  count              = {{ db_instances if like_prod else 1 }}
   cluster_identifier = aws_rds_cluster.main.id
   instance_class     = "db.serverless"
   engine             = aws_rds_cluster.main.engine
@@ -129,9 +142,9 @@ resource "aws_elasticache_replication_group" "main" {
   replication_group_id       = "${var.project_name}-${var.environment}"
   description                = "Redis for ${var.project_name} ${var.environment}"
   engine                     = "redis"
-  node_type                  = "{{ "cache.r7g.large" if environment == "prod" else "cache.t4g.micro" }}"
-  num_cache_clusters         = {{ 2 if environment == "prod" else 1 }}
-  automatic_failover_enabled = {{ "true" if environment == "prod" else "false" }}
+  node_type                  = "{{ "cache.r7g.large" if like_prod else "cache.t4g.micro" }}"
+  num_cache_clusters         = {{ 2 if like_prod else 1 }}
+  automatic_failover_enabled = {{ "true" if like_prod else "false" }}
   subnet_group_name          = aws_elasticache_subnet_group.main.name
   security_group_ids         = [aws_security_group.cache.id]
   at_rest_encryption_enabled = true

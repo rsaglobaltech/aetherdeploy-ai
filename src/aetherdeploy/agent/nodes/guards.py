@@ -5,6 +5,7 @@ channel can reach Terraform without them.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -15,6 +16,10 @@ from ...environments import (
     validate_environments,
     validate_provider,
 )
+from ...providers.aws.releases import releases_of
+from ...secrets.external import why_not_supplied
+from ...terraform.state_backend import why_not_this_account
+from ...versions import why_not_from_here, why_not_this_version
 from ..context import _emitter_var
 from ..state import AetherState
 from .execution import check_prod_credentials
@@ -41,6 +46,32 @@ def _stop(state: AetherState, step: str, error: str) -> dict:
     }
 
 
+def _version_problem(state: AetherState) -> str | None:
+    """Why a real environment cannot receive the branch or tag of the project."""
+    if _action(state) != "deploy" or state.get("dry_run"):
+        return None  # nothing changes
+    path = Path(state.get("project_path") or ".")
+    return next(filter(None, (why_not_from_here(path, env) for env in _real_environments(state))), None)
+
+
+def _versions(state: AetherState) -> tuple[dict, str | None]:
+    """The version each environment is going to receive, or why one cannot."""
+    path = Path(state.get("project_path") or ".")
+    region = getattr(state.get("architecture_proposal"), "region", None) or "us-east-1"
+    versions: dict = {}
+    for env in _real_environments(state):
+        if env not in ("release", "hotfix", "prod"):
+            continue
+        try:
+            version, problem = why_not_this_version(path, env, releases_of(path, region))
+        except Exception as exc:  # noqa: BLE001 — not knowing is not a permission
+            problem = f"Could not read which versions are validated: {exc}"
+        if problem:
+            return {}, problem
+        versions[env] = version
+    return versions, None
+
+
 async def request_node(state: AetherState) -> dict:
     """Rejects an unknown target before anything is analysed or generated."""
     action = _action(state)
@@ -56,10 +87,13 @@ async def request_node(state: AetherState) -> dict:
 
 async def deployable_node(state: AetherState) -> dict:
     """Stops before proposing what a real environment could not run."""
+    problem = _version_problem(state)
+    if problem:
+        return _stop(state, "not_deployable_error", problem)
     topology = state.get("application_topology")
     if topology is None or not _real_environments(state) or _action(state) not in ("deploy", "plan"):
         return {"current_step": state.get("current_step", "")}
-    deploying = _action(state) == "deploy" and not state.get("dry_run")
+    deploying = _action(state) == "deploy" and not state.get("dry_run") and not state.get("approved_plans")
     reason = why_not_deployable(Path(state.get("project_path") or "."), topology, deploying=deploying)
     if reason:
         return _stop(state, "not_deployable_error", reason)
@@ -67,11 +101,27 @@ async def deployable_node(state: AetherState) -> dict:
 
 
 async def credentials_node(state: AetherState) -> dict:
-    """Stops a real deployment that has no cloud credentials, before generating."""
+    """Stops a real deployment without its version or its credentials, before generating."""
+    problem = _version_problem(state)  # again: a promotion changes the environment
+    if problem:
+        return _stop(state, "credentials_error", problem)
     if _action(state) == "deploy" and not state.get("dry_run") and _real_environments(state):
         missing = check_prod_credentials(state.get("preferred_provider") or "aws")
         if missing:
             return _stop(state, "credentials_error", missing["message"])
+        for env in _real_environments(state):
+            problem = await asyncio.to_thread(why_not_this_account, Path(state.get("project_path") or "."), env)
+            if problem:
+                return _stop(state, "credentials_error", problem)
+        versions, problem = await asyncio.to_thread(_versions, state)
+        if problem:
+            return _stop(state, "credentials_error", problem)
+        project, proposal = Path(state.get("project_path") or "."), state.get("architecture_proposal")
+        for env in versions:
+            problem = why_not_supplied(project, proposal, env)
+            if problem:
+                return _stop(state, "credentials_error", problem)
+        return {"current_step": "credentials_ready", "versions": versions}
     return {"current_step": "credentials_ready"}
 
 
@@ -104,7 +154,7 @@ def _unchecked(result: dict | None) -> str | None:
     """Says why a policy result does not prove the environment was checked."""
     if not result or result.get("skipped"):
         if os.environ.get("AETHER_POLICY_DISABLED") == "1":
-            return "AETHER_POLICY_DISABLED is not accepted in feature, hotfix or prod; Checkov must run."
+            return "AETHER_POLICY_DISABLED is not accepted in a real environment; Checkov must run."
         return "No scanner checked the infrastructure. Install Checkov: pip install checkov."
     failures = list(result.get("failures", []))
     failures += [f"{tool}: {why}" for tool, why in result["tools_skipped"].items() if why != _NOT_INSTALLED]
@@ -114,5 +164,5 @@ def _unchecked(result: dict | None) -> str | None:
         return "No scanner is installed. Install Checkov: pip install checkov."
     found = sorted({f["rule_id"] for f in result["findings"]} & _ALWAYS_BLOCKING_RULES)
     if found:
-        return f"{', '.join(found)} cannot be allowed in feature, hotfix or prod."
+        return f"{', '.join(found)} cannot be allowed in a real environment."
     return None
